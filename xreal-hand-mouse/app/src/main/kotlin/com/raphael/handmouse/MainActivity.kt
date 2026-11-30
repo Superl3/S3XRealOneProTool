@@ -33,6 +33,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.content.ContextCompat
+import com.raphael.handmouse.capture.AuraCameraPolicy
 import com.raphael.handmouse.capture.GlassesConnection
 import com.raphael.handmouse.capture.UsbPermissionRequests
 import com.raphael.handmouse.enhance.EnhanceService
@@ -507,6 +508,11 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     /** Ver [ensureUsbPermissionThenStart] — o botão agora passa pelo grant USB primeiro. */
     private fun startCapture() {
         uiHandler.removeCallbacks(autoConnectRunnable)
+        if (AuraCameraPolicy.isPuck(Build.MANUFACTURER, Build.MODEL)) {
+            EyeCaptureService.stop(this)
+            startActivity(Intent(this, AuraCameraActivity::class.java))
+            return
+        }
         if (!allWizardPermissionsGranted()) {
             startAfterCameraPermission = true
             requestCameraPermission.launch(Manifest.permission.CAMERA)
@@ -531,6 +537,8 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
      * ([usbPermissionReceiver] inicia o serviço no callback) → senão inicia direto.
      */
     private fun ensureUsbPermissionThenStart(userInitiated: Boolean = false) {
+        // Only the explicit Connect button may open the XR world camera.
+        if (AuraCameraPolicy.isPuck(Build.MANUFACTURER, Build.MODEL)) return
         val usb = getSystemService(Context.USB_SERVICE) as UsbManager
         val glasses: UsbDevice? = usb.deviceList.values.firstOrNull { it.vendorId == GlassesConnection.XREAL_VID }
         if (glasses == null) {

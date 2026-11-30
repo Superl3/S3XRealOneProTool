@@ -183,7 +183,7 @@ class GlassesConnection(private val context: Context) {
         Log.d(TAG, "Device ready: VID=${dev.vendorId} PID=${dev.productId} ifaces=${dev.interfaceCount}")
         connectedDeviceName = dev.deviceName
         isConnected = true
-        listener?.onConnected("XREAL Gina (PID=${dev.productId})")
+        listener?.onConnected(if (AuraCameraPolicy.isAura(dev.vendorId, dev.productId)) "XREAL Aura (PID=${dev.productId})" else "XREAL Gina (PID=${dev.productId})")
     }
 
     fun disconnect() {
@@ -235,6 +235,16 @@ class GlassesConnection(private val context: Context) {
         val dev = device ?: usbManager.deviceList.values.firstOrNull { it.vendorId == XREAL_VID }
             ?: throw IllegalStateException("nenhum device XREAL")
         if (!usbManager.hasPermission(dev)) throw IllegalStateException("sem permissão USB")
+        if (AuraCameraPolicy.isAura(dev.vendorId, dev.productId)) {
+            // The existing fixed One Pro USB configuration is NOT validated for Aura.
+            val exposed = hasVideoInterface(dev)
+            listener?.onLog("Aura USB 3318:043A: VideoStreaming exposed=$exposed; skipping One Pro HID writes")
+            if (gen == activationGen.get()) {
+                if (exposed) listener?.onCameraEnabled()
+                else listener?.onError("Aura USB camera is not exposed. Open Eye Tools on the Android XR puck and tap Connect. No USB configuration changed.")
+            }
+            return
+        }
         val found = GlassesTransport.find(dev) ?: throw IllegalStateException("interface de controle não encontrada")
         val conn = openWithRetry(dev) ?: throw IllegalStateException("openDevice falhou após retries")
         val transport = GlassesTransport(conn, found.first, found.second, found.third)
