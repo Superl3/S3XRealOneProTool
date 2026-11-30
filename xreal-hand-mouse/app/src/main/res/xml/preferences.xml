@@ -255,7 +255,7 @@
             android:summary="@string/pref_btn_clear_sum" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_display">
+    <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
         <SwitchPreferenceCompat
             android:key="dim_auto"
             android:defaultValue="true"

@@ -231,6 +231,7 @@
         <item>1/60초</item>
         <item>1/30초 — 밤에 가장 밝음, 움직임 번짐 (프레임이 절반으로 줄 수 있음)</item>
     </string-array>
+    <string name="settings_dimming_title">디밍 세부 설정</string>
     <string name="pref_cat_display">디스플레이</string>
     <string name="pref_dim_auto">폰 조도 센서로 안경 화면 자동 디밍</string>
     <string name="pref_dim_auto_sum">주변이 어두우면 DeX 화면을 어둡게 합니다 (소프트웨어 디밍 — 안경 자체 밝기 명령은 비공개). 폰이 주머니 속이면 무시.</string>

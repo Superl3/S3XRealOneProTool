@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -31,18 +32,20 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import com.raphael.handmouse.SettingsActivity
 import com.raphael.handmouse.service.DimTileService
 import com.raphael.handmouse.service.HandGestureTileService
 import com.raphael.handmouse.util.Prefs
+import com.raphael.handmouse.util.KEY_DIM_AUTO
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * The Remote panel on the phone display: a floating button that expands into the DeX touchpad
- * (with small controls floating along its top edge: the "⋯" button, whose menu holds the air mouse,
- * keyboard, settings and the quick-app dock, then collapse and enlarge) and the window action
- * buttons (back, home, maximize). Spec 2026-11-17 section S has the layout.
+ * (with the "⋯" menu, an always-visible air mouse switch beside it, then enlarge and collapse),
+ * flanked by action rails (back/home on the left; recenter/maximize on the right).
+ * The menu holds keyboard, settings and quick apps.
  *
  * The panel is drawn upright for a hold the user chose ([RemoteDockPrefs.panelHold], spec
  * 2026-11-17 sections B and N); the orientation sensor never turns it. The rendered view sits in a
@@ -280,12 +283,10 @@ class RemoteControllerOverlay(
     private var menuTouch = false
 
     /**
-     * The views that show whether the air mouse is on (the menu's switch, the dot on the more
-     * button, the home button's description, the touchpad's hint), updated in place when it is
-     * switched ([airMouseChanged]) instead of re-rendering the panel. Null while not on screen.
+     * The dedicated air mouse switch, home description and pad hint follow the preference
+     * in place. Null while not on screen.
      */
     private var airButtonView: View? = null
-    private var airDotView: View? = null
     private var homeButtonView: View? = null
 
     /** Whether the touchpad's hint on screen lists the round buttons ([padHint]). */
@@ -334,9 +335,15 @@ class RemoteControllerOverlay(
 
     private val renderForPrefs = Runnable { requestRender() }
 
+    private val appPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == KEY_DIM_AUTO && root != null) {
+            mainHandler.removeCallbacks(renderForPrefs)
+            mainHandler.post(renderForPrefs)
+        }
+    }
+
     /**
-     * The air mouse was switched on or off: the views that show it change in place (no re-render, so
-     * the ⋯ menu the switch sits in stays open and nothing on the panel moves or blinks).
+     * The always-visible air mouse button follows its saved state without a re-render.
      */
     private fun airMouseChanged() {
         val on = prefs.airMouse
@@ -344,7 +351,6 @@ class RemoteControllerOverlay(
             setPadButtonActive(it, on)
             it.contentDescription = airDescription(on)
         }
-        airDotView?.visibility = if (on) View.VISIBLE else View.GONE
         homeButtonView?.contentDescription = homeDescription(on)
         (padView as? TextView)?.text = padHint(padHintButtons)
         headStatusLine?.let { line ->
@@ -359,6 +365,7 @@ class RemoteControllerOverlay(
 
     init {
         prefs.raw.registerOnSharedPreferenceChangeListener(prefListener)
+        appPrefs.raw.registerOnSharedPreferenceChangeListener(appPrefListener)
         context.registerComponentCallbacks(configCallbacks)
         AppScreens.attach(service.application, appScreensListener)
         // An app screen already in front when this panel is made (a service restart) counts too.
@@ -457,6 +464,8 @@ class RemoteControllerOverlay(
         hide()
         if (state != null) carried = state
         prefs.raw.unregisterOnSharedPreferenceChangeListener(prefListener)
+        appPrefs.raw.unregisterOnSharedPreferenceChangeListener(appPrefListener)
+        mainHandler.removeCallbacks(renderForPrefs)
         context.unregisterComponentCallbacks(configCallbacks)
         AppScreens.detach(appScreensListener)
     }
@@ -930,85 +939,75 @@ class RemoteControllerOverlay(
      */
     private fun portraitPanel(): View {
         val panel = panelContainer(LinearLayout.VERTICAL)
-        val width = if (padMaximized) {
-            LinearLayout.LayoutParams.MATCH_PARENT
-        } else {
-            // Narrower when the edge-gesture gaps leave less room (placeAtCorner), so nothing is cut.
-            val (gapLeft, gapRight) = sideGestureGaps()
-            val room = wm.currentWindowMetrics.bounds.width() - gapLeft - gapRight - panel.paddingLeft - panel.paddingRight
-            minOf(dp(PORTRAIT_WIDTH_DP), room)
-        }
+        val (gapLeft, gapRight) = sideGestureGaps()
+        val bounds = wm.currentWindowMetrics.bounds
+        val room = minOf(bounds.width(), bounds.height()) - gapLeft - gapRight - panel.paddingLeft - panel.paddingRight
+        val width = if (padMaximized) LinearLayout.LayoutParams.MATCH_PARENT
+            else minOf(dp(PORTRAIT_WIDTH_DP), room.coerceAtLeast(1))
         if (settingsOpen) {
             panel.addView(settingsSheet(compact = false), LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
             })
         }
         val padHeight = if (padMaximized) 0 else dp(PORTRAIT_PAD_HEIGHT_DP)
-        panel.addView(touchpadWithCorner(), LinearLayout.LayoutParams(width, padHeight, if (padMaximized) 1f else 0f))
-        panel.addView(actionRow(), LinearLayout.LayoutParams(width, dp(48)).apply { topMargin = dp(8) })
+        val usableDp = (room / context.resources.displayMetrics.density).toInt()
+        val railDp = RemotePanelLayout.railWidthDp(minOf(PORTRAIT_WIDTH_DP, usableDp))
+        panel.addView(padWithSideActions(railDp), LinearLayout.LayoutParams(width, padHeight, if (padMaximized) 1f else 0f))
         return panel
     }
 
-    /**
-     * Landscape: the touchpad (its row of floating controls along the top edge) | (the settings
-     * column, while open) | a side column (back; home; maximize window). The settings column narrows
-     * the touchpad (and on a narrow screen itself) so the row still fits the screen
-     * ([landscapeWidthsDp]), and the touchpad stays usable to try a new speed. [LANDSCAPE_HEIGHT_DP]
-     * tall (plus padding); with the touchpad enlarged it fills the screen and the touchpad takes the
-     * spare width.
-     */
+    /** Back/home | touchpad | recenter/maximize. Rails remain directly beside the pad even
+     * when the optional settings column is open, in both normal and enlarged layouts. */
     private fun landscapePanel(): View {
         val panel = panelContainer(LinearLayout.HORIZONTAL)
         val height = if (padMaximized) LinearLayout.LayoutParams.MATCH_PARENT else dp(LANDSCAPE_HEIGHT_DP)
-        val (padWidthDp, settingsWidthDp) = landscapeWidthsDp()
-        val padWidth = if (padMaximized) 0 else dp(padWidthDp)
-        panel.addView(touchpadWithCorner(), LinearLayout.LayoutParams(padWidth, height, if (padMaximized) 1f else 0f))
+        val widths = landscapeWidthsDp()
+        val width = if (padMaximized) 0 else dp(widths.pad + 2 * (widths.rail + RemotePanelLayout.RAIL_GAP_DP))
+        panel.addView(padWithSideActions(widths.rail), LinearLayout.LayoutParams(width, height, if (padMaximized) 1f else 0f))
         if (settingsOpen) {
-            panel.addView(settingsSheet(compact = true), LinearLayout.LayoutParams(dp(settingsWidthDp), height).apply {
+            panel.addView(settingsSheet(compact = true), LinearLayout.LayoutParams(dp(widths.settings), height).apply {
                 marginStart = dp(8)
             })
         }
-
-        val side = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        listOf(backButton(), homeButton(), maximizeWindowButton()).forEachIndexed { i, button ->
-            side.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                if (i > 0) topMargin = dp(6)
-            })
-        }
-        panel.addView(side, LinearLayout.LayoutParams(dp(LANDSCAPE_SIDE_WIDTH_DP), height).apply { marginStart = dp(8) })
         return panel
     }
 
-    /**
-     * The landscape touchpad and settings column widths in dp. With the settings closed the
-     * touchpad is [LANDSCAPE_PAD_WIDTH_DP]. With them open it gets what is left of the usable screen
-     * width (seen upright, inside the system bars and the cutout) after the other columns, gaps,
-     * padding and the window margin, at most [LANDSCAPE_PAD_WIDTH_DP]. Where that is less than
-     * [LANDSCAPE_PAD_MIN_WIDTH_DP] (the touchpad's top row of controls would not fit; a high screen
-     * zoom), the settings column gives up the difference, down to [LANDSCAPE_SETTINGS_MIN_WIDTH_DP],
-     * so the side column (back, home, maximize) stays on the screen instead of being cut off at its
-     * edge.
-     */
-    private fun landscapeWidthsDp(): Pair<Int, Int> {
-        if (!settingsOpen) return LANDSCAPE_PAD_WIDTH_DP to LANDSCAPE_SETTINGS_WIDTH_DP
+    private fun padWithSideActions(railDp: Int): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        val railWidth = dp(railDp)
+        val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
+        addView(actionRail(backButton(), homeButton()), LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
+            marginEnd = gap
+        })
+        addView(touchpadWithCorner(), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        addView(actionRail(recenterButton(), maximizeWindowButton()), LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
+            marginStart = gap
+        })
+    }
+
+    private fun actionRail(vararg buttons: View): View = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        buttons.forEachIndexed { i, button ->
+            addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                if (i > 0) topMargin = dp(6)
+            })
+        }
+    }
+
+    /** Size against the upright long side and reserve the edge-gesture margins. */
+    private fun landscapeWidthsDp(): RemotePanelLayout.Widths {
         val metrics = wm.currentWindowMetrics
         val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
         )
-        // The landscape layout lies along the screen's long side however the display is turned;
-        // bounds and insets come from one snapshot, so a rotation on its way cannot mix two.
         val usablePx = if (metrics.bounds.height() > metrics.bounds.width()) {
             metrics.bounds.height() - insets.top - insets.bottom
         } else {
             metrics.bounds.width() - insets.left - insets.right
         }
         val usableDp = (usablePx / context.resources.displayMetrics.density).toInt()
-        val others = 2 * 8 + 2 * 8 + LANDSCAPE_SETTINGS_WIDTH_DP + LANDSCAPE_SIDE_WIDTH_DP + 2 * 10
-        val pad = (usableDp - others).coerceAtMost(LANDSCAPE_PAD_WIDTH_DP)
-        if (pad >= LANDSCAPE_PAD_MIN_WIDTH_DP) return pad to LANDSCAPE_SETTINGS_WIDTH_DP
-        val settings = (LANDSCAPE_SETTINGS_WIDTH_DP - (LANDSCAPE_PAD_MIN_WIDTH_DP - pad))
-            .coerceAtLeast(LANDSCAPE_SETTINGS_MIN_WIDTH_DP)
-        return LANDSCAPE_PAD_MIN_WIDTH_DP to settings
+        return RemotePanelLayout.landscape(usableDp, settingsOpen)
     }
 
     private fun panelContainer(orientation: Int) = LinearLayout(context).apply {
@@ -1059,8 +1058,13 @@ class RemoteControllerOverlay(
             marginEnd = dp(margin + closeDp)
         })
         overlays += enlarge
-        // What lies left of the enlarge switch, from the right edge.
-        var endDp = margin + closeDp + PAD_BUTTON_DP + margin
+        // The air mouse is essential: even "hide buttons when enlarged" must leave it visible.
+        val air = airButton()
+        addView(air, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(margin)
+            marginStart = dp(if (showButtons) margin + PAD_BUTTON_DP + margin else margin)
+        })
+        overlays += air
         if (showButtons) {
             val collapse = collapseButton()
             addView(collapse, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
@@ -1082,49 +1086,26 @@ class RemoteControllerOverlay(
             overlays += menu
             menuPopup = menu
         }
-        // In the top row, between the more button and the controls at the right: it overlaps neither.
+        // Four top controls stay reachable on the narrower pad; the transient rotation chip
+        // uses its own bottom-centre slot rather than overlapping the air mouse.
         val chip = rotateChipView()
-        addView(chip, FrameLayout.LayoutParams(dp(ROTATE_CHIP_WIDTH_DP), dp(PAD_BUTTON_DP), top).apply {
-            topMargin = dp(margin)
-            marginEnd = dp(endDp)
+        addView(chip, FrameLayout.LayoutParams(dp(ROTATE_CHIP_WIDTH_DP), dp(PAD_BUTTON_DP), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(margin)
         })
         overlays += chip
         rotateChip = chip
         padOverlays = overlays
     }
 
-    /**
-     * The more button "⋯": shows or hides its menu ([menuPopup]), which holds the controls used less
-     * often than the touchpad (air mouse, keyboard, settings, quick apps), so they take no room on
-     * it. Accent-filled while the menu shows. A small accent dot on it says the air mouse is on,
-     * since its switch is inside the menu. Its landing marks the touch as the menu's ([menuTouch]),
-     * so [panelTouch] does not take it for a touch elsewhere.
-     */
+    /** Less-frequent controls only: keyboard, settings and quick apps. */
     private fun moreButton(): View = FrameLayout(context).apply {
-        val air = prefs.airMouse
-        val face = padButton("⋯", "메뉴 열기/닫기 (공중 마우스, 키보드, 설정, 빠른 앱)" + if (air) ", 공중 마우스 켜짐" else "")
+        val face = padButton("⋯", "메뉴 열기/닫기 (키보드, 설정, 빠른 앱)")
         addView(face, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        // Made hidden too, so switching the air mouse shows it in place (airMouseChanged).
-        val dot = View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(AIR_DOT_COLOR)
-                setStroke(dp(1), Color.WHITE)
-            }
-            visibility = if (air) View.VISIBLE else View.GONE
-        }
-        addView(dot, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END))
-        airDotView = dot
         moreButtonFace = face
         actOnPress(face, "⋯ (menu)", onDown = { menuTouch = true }) { setMenuOpen(menuPopup?.visibility != View.VISIBLE) }
     }
 
-    /**
-     * The air mouse switch in the menu: accent-filled while on. Tap turns it on or off; the panel
-     * follows in place ([airMouseChanged]), so the menu stays open. A long press brings the cursor to
-     * the middle of the DeX display ([RemoteActions.recenter], aim at the middle of the screen while
-     * holding).
-     */
+    /** Dedicated air mouse switch beside ⋯. Tap toggles; long press remains a recenter shortcut. */
     private fun airButton(): View {
         val on = prefs.airMouse
         return padButton("✈", airDescription(on), active = on).also { b ->
@@ -1199,7 +1180,7 @@ class RemoteControllerOverlay(
 
     /**
      * The more button's menu under the touchpad's top row, hidden until it shows it ([setMenuOpen]):
-     * a row of air mouse, keyboard and settings, and under it the dock's four quick-app slots, which
+     * a row of keyboard and settings, and under it the dock's four quick-app slots, which
      * behave as the dock always did ([dockButton]). Every landing on it marks the touch as the menu's
      * ([menuTouch]); its gaps take the touch too, so nothing on it reaches the touchpad.
      */
@@ -1216,7 +1197,7 @@ class RemoteControllerOverlay(
         visibility = View.GONE
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf(airButton(), keyboardButton(), settingsButton()).forEachIndexed { i, button ->
+            listOf(keyboardButton(), settingsButton()).forEachIndexed { i, button ->
                 addView(button, LinearLayout.LayoutParams(dp(MENU_ITEM_DP), dp(MENU_ITEM_DP)).apply {
                     if (i > 0) marginStart = dp(4)
                 })
@@ -1340,13 +1321,9 @@ class RemoteControllerOverlay(
         suggestion.nextDeadline()?.let { mainHandler.postAtTime(suggestionTick, it) }
     }
 
-    /**
-     * Back, home, maximize window: the row used most, at the bottom, so one thumb reaches all of
-     * them (back is also a three-finger tap on the touchpad). Minimizing is what home does, so it
-     * has no button. Each has a long action ([tapOrHold]): closing a window is back's, so it no
-     * longer has a button of its own that a slip could press.
-     */
-    private fun actionRow(): View = buttonRow(backButton(), homeButton(), maximizeWindowButton())
+    /** One-touch recenter, also useful in touchpad mode. No hold or menu navigation required. */
+    private fun recenterButton(): View =
+        momentary("◎", "커서를 화면 가운데로 (Recenter)") { actions.recenter() }
 
     /** Tap: back. Long press: close the window under the cursor ([RemoteActions.closeActive]). */
     private fun backButton(): View =
@@ -1400,7 +1377,7 @@ class RemoteControllerOverlay(
     /**
      * The settings sheet with each row's height in dp (a switch or button row is [rowDp]): the
      * touchpad speed and air mouse sensitivity sliders, the head compensation switch, the switch
-     * that hides the touchpad's round buttons while it is enlarged, the auto-dimming and hand
+     * that hides auxiliary controls while enlarged (air mouse and side actions stay), auto-dimming and hand
      * gesture switches side by side ([dimToggle], [handGestureToggle]; the DeX system cursor switch,
      * [cursorToggle], is no longer shown: spec section S-8), and the manual rotate ([rotateNowButton])
      * beside the scroll buttons (two fingers on the touchpad do the same). The floating button's
@@ -1522,8 +1499,8 @@ class RemoteControllerOverlay(
 
     /** Hides the touchpad's round buttons while it is enlarged ([RemoteDockPrefs.hidePadButtonsEnlarged]). */
     private fun hidePadButtonsToggle(): View = toggleView(
-        "확대 모드에서 떠 있는 버튼 숨기기",
-        "확대 모드에서 터치패드 위 떠 있는 버튼 숨기기",
+        "확대 모드에서 보조 버튼 숨기기",
+        "확대 모드에서 메뉴·닫기 버튼 숨기기 (공중 마우스와 측면 액션은 유지)",
         prefs.hidePadButtonsEnlarged,
         labelSize = 12f,
     ) { prefs.hidePadButtonsEnlarged = !prefs.hidePadButtonsEnlarged }
@@ -1536,13 +1513,17 @@ class RemoteControllerOverlay(
      */
     private fun dimToggle(): View = toggleView(
         "자동 디밍",
-        "안경 화면 자동 디밍 (폰 조도 센서)",
+        "안경 화면 자동 디밍 (탭 = 켜기/끄기, 길게 = 세부 설정)",
         appPrefs.dimAuto,
         labelSize = 12f,
+        holdAction = {
+            runCatching {
+                service.startActivity(SettingsActivity.dimmingIntent(service).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { android.util.Log.w(logTag, "Could not open dimming settings", it) }.isSuccess
+        },
     ) {
         appPrefs.dimAuto = !appPrefs.dimAuto
         DimTileService.refresh(service)
-        requestRender()
     }
 
     /**
@@ -1595,6 +1576,7 @@ class RemoteControllerOverlay(
         status: String? = null,
         labelSize: Float = 14f,
         keepStatusLine: ((TextView) -> Unit)? = null,
+        holdAction: (() -> Boolean)? = null,
         run: () -> Unit,
     ): View {
         val row = LinearLayout(context).apply {
@@ -1606,7 +1588,9 @@ class RemoteControllerOverlay(
             isSelected = on
             isClickable = true
             // A switch's own re-render (its pref changed) waits for the lift.
-            actOnPress(this, "$label (switch, was " + (if (on) "on" else "off") + ")", run = run)
+            val switchLabel = "$label (switch, was " + (if (on) "on" else "off") + ")"
+            if (holdAction == null) actOnPress(this, switchLabel, run = run)
+            else tapOrHold(this, switchLabel, run, holdAction)
         }
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1869,7 +1853,7 @@ class RemoteControllerOverlay(
             textSize = 12f
             gravity = Gravity.CENTER
             background = rounded(Color.argb(210, 12, 14, 17), 16f)
-            setPadding(0, dp(PAD_ROW_DP), 0, 0)
+            setPadding(dp(2), dp(PAD_ROW_DP), dp(2), dp(PAD_ROW_DP))
         }
         padView = pad
         pad.setOnTouchListener { v, event ->
@@ -2012,7 +1996,6 @@ class RemoteControllerOverlay(
         moreButtonFace = null
         menuTouch = false
         airButtonView = null
-        airDotView = null
         homeButtonView = null
         mainHandler.removeCallbacks(padTick)
         padMachine.reset(SystemClock.uptimeMillis())
@@ -2063,7 +2046,7 @@ class RemoteControllerOverlay(
         var carried: Carried? = null
 
         /** Width of the touchpad and the button rows in the portrait layout. */
-        const val PORTRAIT_WIDTH_DP = 300
+        const val PORTRAIT_WIDTH_DP = 360
 
         /** Height of the portrait touchpad (not enlarged); it took the old mode row's and dock row's space. */
         const val PORTRAIT_PAD_HEIGHT_DP = 288
@@ -2094,27 +2077,7 @@ class RemoteControllerOverlay(
         /** Inner height of the landscape layout (the panel adds 16 dp of padding: 300 dp ≤ 300). */
         const val LANDSCAPE_HEIGHT_DP = 284
 
-        /** Landscape touchpad width with the settings closed (and its most with them open); it took the dock column's space. */
-        const val LANDSCAPE_PAD_WIDTH_DP = 368
-
-        /**
-         * Least landscape touchpad width while the settings column narrows it, so the touchpad's top
-         * row (⋯, the rotate chip, the enlarge button, ✕: 220 dp) still fits; below it the settings
-         * column narrows instead ([landscapeWidthsDp]).
-         */
-        const val LANDSCAPE_PAD_MIN_WIDTH_DP = 240
-
-        /** The landscape settings column; wide enough for the head compensation switch's label. */
-        const val LANDSCAPE_SETTINGS_WIDTH_DP = 224
-
-        /**
-         * Least width of the landscape settings column on a screen too narrow for
-         * [LANDSCAPE_SETTINGS_WIDTH_DP] (long labels are cut short there).
-         */
-        const val LANDSCAPE_SETTINGS_MIN_WIDTH_DP = 160
-
-        /** The landscape side column of buttons (one per row: back, home, maximize). */
-        const val LANDSCAPE_SIDE_WIDTH_DP = 132
+        // Landscape widths and the two rails are calculated by RemotePanelLayout.
 
         /** Height of a slider row in the settings sheet (caption and value over the bar). */
         const val SLIDER_ROW_DP = 52
@@ -2147,12 +2110,9 @@ class RemoteControllerOverlay(
 
         const val HOLD_HINT = "길게: ↩ 창 닫기"
 
-        const val AIR_HOLD_HINT = "길게: ✈·⌂ 가운데 · ↩ 창 닫기"
+        const val AIR_HOLD_HINT = "◎ = 가운데 · 길게: ↩ 창 닫기"
 
-        const val BUTTONS_HINT = "⋯ = 공중 마우스·키보드·설정·빠른 앱 · ✕ = 닫기"
-
-        /** The dot on the more button while the air mouse is on (its switch is inside the menu). */
-        val AIR_DOT_COLOR = Color.argb(255, 30, 136, 229)
+        const val BUTTONS_HINT = "⋯ 메뉴 · ✈ 공중 마우스 · ✕ 닫기"
 
         /** Fill of a switch that is on, and of the settings button while the sheet is open. */
         val ACTIVE_COLOR = Color.argb(245, 30, 136, 229)

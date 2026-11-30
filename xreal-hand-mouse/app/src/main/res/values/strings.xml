@@ -277,6 +277,7 @@
         <item>166</item>
         <item>300</item>
     </string-array>
+    <string name="settings_dimming_title">Dimming settings</string>
     <string name="pref_cat_display">Display</string>
     <string name="pref_dim_auto">Auto-dim the glasses from the phone light sensor</string>
     <string name="pref_dim_auto_sum">Darkens the DeX screen in dim surroundings (software dimming, since the glasses brightness command is not public). Ignored while the phone is in a pocket.</string>

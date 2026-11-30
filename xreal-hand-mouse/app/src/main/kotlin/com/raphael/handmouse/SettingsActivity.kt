@@ -1,6 +1,8 @@
 package com.raphael.handmouse
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import android.content.SharedPreferences
@@ -10,6 +12,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.KeyEvent
 import android.view.View
+import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
@@ -18,6 +21,8 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceViewHolder
 import androidx.recyclerview.widget.RecyclerView
 import com.raphael.handmouse.service.HandMouseAccessibilityService
+import com.raphael.handmouse.service.DimTileService
+import com.raphael.handmouse.util.KEY_DIM_AUTO
 import com.raphael.handmouse.util.KEY_BTN_PHOTO
 import com.raphael.handmouse.util.KEY_BTN_RECORD
 import com.raphael.handmouse.util.KEY_BTN_TRACKING
@@ -36,10 +41,18 @@ import com.raphael.handmouse.util.PREFS_FILE_NAME
  * changes and apply them live (no restart needed).
  */
 class SettingsActivity : AppCompatActivity() {
+    companion object {
+        private const val EXTRA_DIM_ONLY = "com.raphael.handmouse.DIM_ONLY"
+        fun dimmingIntent(context: Context) =
+            Intent(context, SettingsActivity::class.java).putExtra(EXTRA_DIM_ONLY, true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        if (intent.getBooleanExtra(EXTRA_DIM_ONLY, false)) {
+            findViewById<TextView>(R.id.settingsTitle).setText(R.string.settings_dimming_title)
+        }
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
                 .replace(R.id.settingsContainer, SettingsFragment())
@@ -62,6 +75,7 @@ class SettingsActivity : AppCompatActivity() {
         private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key in buttonKeys) refreshButtonSummaries()
             if (key == KEY_HEAD_CALIBRATION) refreshHeadCompSummary()
+            if (key == KEY_DIM_AUTO) context?.let { DimTileService.refresh(it) }
         }
 
         /** Static descriptions move into a tooltip (long-press / hover) and the summary line is
@@ -89,6 +103,15 @@ class SettingsActivity : AppCompatActivity() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             preferenceManager.sharedPreferencesName = PREFS_FILE_NAME
             setPreferencesFromResource(R.xml.preferences, rootKey)
+            // Reuse the original display preferences, including live lux readings and dependency
+            // rules; the dimming shortcut shows only that category, not a duplicate settings store.
+            if (requireActivity().intent.getBooleanExtra(EXTRA_DIM_ONLY, false)) {
+                val screen = preferenceScreen
+                for (i in screen.preferenceCount - 1 downTo 0) {
+                    val pref = screen.getPreference(i)
+                    if (pref.key != "display_settings") screen.removePreference(pref)
+                }
+            }
             // Button assignment: tap → the next button press anywhere is captured by the
             // accessibility service (it is the only component that sees key events system-wide).
             for (key in buttonKeys) {
