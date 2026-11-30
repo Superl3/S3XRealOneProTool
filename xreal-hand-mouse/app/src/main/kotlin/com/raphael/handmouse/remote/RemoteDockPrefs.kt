@@ -134,6 +134,18 @@ class RemoteDockPrefs(context: Context) {
         get() = raw.getInt(KEY_PANEL_HOLD, 0).mod(4)
         set(value) { raw.edit().putInt(KEY_PANEL_HOLD, value.mod(4)).apply() }
 
+    /** All primary actions are on this thumb side; default is right-handed. */
+    var oneHandLeft: Boolean
+        get() = raw.getBoolean(KEY_ONE_HAND_LEFT, false)
+        set(value) { raw.edit().putBoolean(KEY_ONE_HAND_LEFT, value).apply() }
+
+    /** Keep the mini-button position independent, but open the panel at the selected hand's side. */
+    val expandedCorner: Corner
+        get() = when (corner) {
+            Corner.TOP_LEFT, Corner.TOP_RIGHT -> if (oneHandLeft) Corner.TOP_LEFT else Corner.TOP_RIGHT
+            Corner.BOTTOM_LEFT, Corner.BOTTOM_RIGHT -> if (oneHandLeft) Corner.BOTTOM_LEFT else Corner.BOTTOM_RIGHT
+        }
+
     /** Whether the phone's gyroscope moves the DeX pointer while the panel is expanded. */
     var airMouse: Boolean
         get() = raw.getBoolean(KEY_AIR_MOUSE, false)
@@ -149,9 +161,7 @@ class RemoteDockPrefs(context: Context) {
         set(value) { raw.edit().putBoolean(KEY_SYSTEM_CURSOR, value).apply() }
 
     /**
-     * Whether the round buttons floating over the touchpad (air mouse, keyboard, settings, collapse)
-     * are hidden while the touchpad is enlarged, leaving the whole screen to the pad. The enlarge
-     * switch stays, so the panel can always be made small again.
+     * Hide auxiliary pad controls while enlarged. Air mouse and all primary rail actions stay.
      */
     var hidePadButtonsEnlarged: Boolean
         get() = raw.getBoolean(KEY_HIDE_PAD_BUTTONS_ENLARGED, false)
@@ -162,6 +172,7 @@ class RemoteDockPrefs(context: Context) {
         const val EXTRA_SLOT = "remote_slot"
         private const val PREFS_NAME = "dex_remote"
         private const val KEY_CORNER = "corner"
+        private const val KEY_ONE_HAND_LEFT = "one_hand_left"
         /** The old speed setting: an int index into [OLD_POINTER_SPEEDS]; migrated away on first use. */
         private const val KEY_POINTER_SPEED = "pointer_speed"
         /** The settings that the panel shows as they are set (sliders, the air mouse switch): no re-render for them. */

@@ -231,6 +231,9 @@
         <item>1/60초</item>
         <item>1/30초 — 밤에 가장 밝음, 움직임 번짐 (프레임이 절반으로 줄 수 있음)</item>
     </string-array>
+    <string name="remote_overlay_permission_title">리모트: 다른 앱 위에 표시</string>
+    <string name="remote_overlay_permission_needed">Eye Tools 설정 → 리모트: 다른 앱 위에 표시 권한을 허용하세요. 리모트가 알림창 아래에 표시됩니다.</string>
+    <string name="remote_overlay_permission_granted">허용됨. 리모트는 일반 앱 오버레이 레이어에 표시됩니다.</string>
     <string name="settings_dimming_title">디밍 세부 설정</string>
     <string name="pref_cat_display">디스플레이</string>
     <string name="pref_dim_auto">폰 조도 센서로 안경 화면 자동 디밍</string>

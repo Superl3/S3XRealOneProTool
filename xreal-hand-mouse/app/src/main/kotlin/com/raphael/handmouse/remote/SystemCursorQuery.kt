@@ -36,7 +36,7 @@ internal object SystemCursorQuery {
         "d=\$(dumpsys input); " +
             "echo \"\$d\" | sed -n '/CursorStatesByDisplay/,/^  Display: /{p;/^  Display: /q;}'; " +
             "echo '$DECOR_MARKER'; " +
-            "echo \"\$d\" | grep -iE 'name=[^,]*(decor|caption)' | grep 'frame=\\['",
+            "echo \"\$d\" | grep -iE 'name=[^,]*(decor|caption)' | grep 'frame=\\[' || true",
     )
 
     /** A decoration window's frame on a display, in display pixels. */

@@ -277,6 +277,9 @@
         <item>166</item>
         <item>300</item>
     </string-array>
+    <string name="remote_overlay_permission_title">Remote: display over other apps</string>
+    <string name="remote_overlay_permission_needed">Enable Eye Tools under Settings → Remote: display over other apps. This keeps the Remote below the notification shade.</string>
+    <string name="remote_overlay_permission_granted">Allowed. The Remote uses the normal application overlay layer.</string>
     <string name="settings_dimming_title">Dimming settings</string>
     <string name="pref_cat_display">Display</string>
     <string name="pref_dim_auto">Auto-dim the glasses from the phone light sensor</string>

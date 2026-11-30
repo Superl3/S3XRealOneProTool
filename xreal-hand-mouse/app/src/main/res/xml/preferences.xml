@@ -284,6 +284,10 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/pref_cat_background">
+        <Preference
+            android:key="remote_overlay_permission"
+            android:title="@string/remote_overlay_permission_title"
+            android:summary="@string/remote_overlay_permission_needed" />
         <SwitchPreferenceCompat
             android:key="bg_manual_connect"
             android:defaultValue="true"

@@ -56,6 +56,32 @@ RootTask id=1 bounds=[0,0][1080,2340] displayId=0 userId=0
     }
 
     @Test
+    fun `readback does not trust command exit code`() {
+        val task = DexTasks.parse(list)[2]
+        val target = DexTasks.Bounds(0, 0, 1920, 1080)
+        assertEquals(DexTasks.Readback.UNCHANGED, DexTasks.readback(task, target, DexTasks.snapshot(list)))
+        val resized = list.replace("[558,120][1362,822]", "[0,0][1920,1080]")
+        assertEquals(DexTasks.Readback.APPLIED, DexTasks.readback(task, target, DexTasks.snapshot(resized)))
+        assertEquals(DexTasks.Readback.UNKNOWN, DexTasks.readback(task, null, DexTasks.snapshot("permission denied")))
+        val removed = list.lineSequence().filterNot { "taskId=12921:" in it }.joinToString("\n")
+        assertEquals(DexTasks.Readback.APPLIED, DexTasks.readback(task, null, DexTasks.snapshot(removed)))
+        val partial = list.replace("visible=true topActivity=ComponentInfo{y}", "unknown visibility")
+        assertEquals(DexTasks.Readback.UNKNOWN, DexTasks.readback(task, null, DexTasks.snapshot(partial)))
+        assertEquals(DexTasks.Readback.UNCHANGED, DexTasks.readback(task, null, DexTasks.snapshot(list)))
+    }
+
+    @Test
+    fun `strict target selection does not substitute another app`() {
+        val all = DexTasks.parse(list)
+        val wanted = all[2]
+        assertEquals(wanted, DexTasks.selectWindowTask(all, 73, 700f, 300f, wanted.bounds, "com.android.settings"))
+        assertNull(DexTasks.selectWindowTask(all, 73, 700f, 300f, wanted.bounds, "other.app"))
+        val other = wanted.copy(id = 999, component = "other.app/.Main")
+        assertNull(DexTasks.selectWindowTask(all + other, 73, 700f, 300f, null, null))
+        assertEquals(wanted, DexTasks.selectWindowTask(all + other, 73, 700f, 300f, wanted.bounds, "com.android.settings"))
+    }
+
+    @Test
     fun `only a display-sized window counts as maximized`() {
         assertTrue(DexTasks.fillsDisplay(DexTasks.Bounds(0, 0, 1920, 1080), 1920, 1080))
         assertTrue(DexTasks.fillsDisplay(DexTasks.Bounds(2, 0, 1918, 1080), 1920, 1080))

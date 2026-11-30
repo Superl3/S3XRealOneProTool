@@ -37,6 +37,40 @@ class RemoteWindowActions(
         private const val DEFAULT_DEX_DENSITY = 1.5f
     }
 
+    /** A stable accessibility target. Never retarget a destructive action after a shell wait. */
+    internal data class TargetRef(val id: Int, val packageName: String?, val bounds: Rect)
+
+    internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? {
+        val selected = target(windows(display.displayId), display, x, y) ?: return null
+        val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
+        if (pkg != null && (DexTasks.isLauncher(pkg) || pkg == service.packageName || pkg == "com.android.systemui")) return null
+        return TargetRef(selected.id, pkg, boundsOf(selected))
+    }
+
+    internal fun currentRef(display: DisplayBounds, ref: TargetRef): TargetRef? {
+        val found = applicationWindows(windows(display.displayId)).firstOrNull { it.id == ref.id } ?: return null
+        val pkg = runCatching { found.root?.packageName?.toString() }.getOrNull()
+        if (ref.packageName != null && pkg != null && pkg != ref.packageName) return null
+        return TargetRef(found.id, pkg ?: ref.packageName, boundsOf(found))
+    }
+
+    internal fun performAtRef(display: DisplayBounds, ref: TargetRef, close: Boolean, restoreOnly: Boolean,
+                              decor: List<SystemCursorQuery.Frame>?): Boolean {
+        val list = windows(display.displayId)
+        val selected = applicationWindows(list).firstOrNull { it.id == ref.id } ?: return false
+        val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
+        if (ref.packageName != null && pkg != null && pkg != ref.packageName) return false
+        if (close) {
+            if (clickCaptionAction(selected, list, listOf("close window", "창 닫기", "닫기", "close"), listOf("close"), strict = true)) return true
+            return tapCaptionButton(display, selected, CaptionButton.CLOSE, decor)
+        }
+        val hints = if (restoreOnly) RESTORE_HINTS else MAX_HINTS + RESTORE_HINTS
+        if (clickCaptionAction(selected, list, hints, if (restoreOnly) listOf("restore") else listOf("maximize", "restore"), strict = true)) return true
+        if (restoreOnly && !DexTasks.fillsDisplay(boundsOf(selected).let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) },
+                display.width, display.height)) return false
+        return tapCaptionButton(display, selected, CaptionButton.MAXIMIZE, decor)
+    }
+
     /** Screen bounds of the window under ([x], [y]) on [display]; see the class doc for the rule. */
     fun boundsAt(display: DisplayBounds, x: Float?, y: Float?): Rect? =
         target(windows(display.displayId), display, x, y)?.let(::boundsOf)
@@ -175,10 +209,19 @@ class RemoteWindowActions(
             Log.w(TAG, "caption tap $button skipped: no caption known bounds=$bounds captionH=$h decor=$decorFrames")
             return false
         }
-        val x = bounds.right - button.fromRightInCaptionHeights * h
-        val y = bounds.top + h / 2f
+        // Prefer a real narrow decoration frame aligned with the target's right/top edges;
+        // the accessibility bounds may describe the app content rather than its window header.
+        val frame = decorFrames.orEmpty().filter {
+            it.displayId == display.displayId && it.bottom - it.top in (h * 0.5f).toInt()..(h * 1.6f).toInt() &&
+                kotlin.math.abs(it.right - bounds.right) <= h &&
+                kotlin.math.abs(it.top - bounds.top) <= h * 2 && it.right - it.left >= h * 5
+        }.minByOrNull { kotlin.math.abs(it.right - bounds.right) + kotlin.math.abs(it.top - bounds.top) }
+        val height = frame?.let { (it.bottom - it.top).toFloat() } ?: h
+        val x = (frame?.right ?: bounds.right) - button.fromRightInCaptionHeights * height
+        val y = (frame?.top ?: bounds.top) + height / 2f
+        if (x < 0 || x >= display.width || y < 0 || y >= display.height) return false
         gestures.tap(x, y, display.displayId)
-        Log.d(TAG, "caption tap $button at ($x, $y) captionH=$h bounds=$bounds display=${display.displayId}")
+        Log.d(TAG, "caption tap $button at ($x, $y) captionH=$height bounds=$bounds decor=$frame display=${display.displayId}")
         return true
     }
 
@@ -246,13 +289,15 @@ class RemoteWindowActions(
         windows: List<AccessibilityWindowInfo>,
         textHints: List<String>,
         idHints: List<String>,
+        strict: Boolean = false,
     ): Boolean {
         val b = boundsOf(target)
         val caption = Rect(b.left, b.top, b.right, b.top + captionHeight(b).toInt())
         var best: AccessibilityNodeInfo? = null
         var bestRight = Int.MIN_VALUE
         for (w in windows) {
-            if (w !== target && !Rect.intersects(boundsOf(w), caption)) continue
+            if (w.id != target.id && !Rect.intersects(boundsOf(w), caption)) continue
+            if (strict && w.id != target.id && w.type == AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val stack = ArrayDeque<AccessibilityNodeInfo>()
             w.root?.let(stack::add)
             while (stack.isNotEmpty()) {
@@ -263,7 +308,10 @@ class RemoteWindowActions(
                 val desc = (n.contentDescription ?: n.text)?.toString()?.lowercase().orEmpty()
                 val match = idHints.any { it in id } ||
                     (desc.length in 1..64 && textHints.any { it in desc })
-                if (match && r.right > bestRight) {
+                // Do not mistake an app's close-tab/restore-content control for a window caption.
+                val captionNode = w.id != target.id || "caption" in id || "decor" in id ||
+                    id in setOf("close_window", "maximize_window", "restore_window")
+                if (match && (!strict || captionNode) && r.right > bestRight) {
                     best = n
                     bestRight = r.right
                 }

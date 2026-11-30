@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
+import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
 import android.content.SharedPreferences
 import android.hardware.Sensor
@@ -127,6 +129,14 @@ class SettingsActivity : AppCompatActivity() {
                     true
                 }
             }
+            findPreference<Preference>("remote_overlay_permission")?.setOnPreferenceClickListener {
+                val ctx = requireContext()
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
+                runCatching { startActivity(intent) }.onFailure {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                }
+                true
+            }
             findPreference<Preference>("add_tiles")?.setOnPreferenceClickListener {
                 requestAddTiles()
                 true
@@ -143,6 +153,9 @@ class SettingsActivity : AppCompatActivity() {
             preferenceManager.sharedPreferences?.registerOnSharedPreferenceChangeListener(listener)
             refreshButtonSummaries()
             refreshHeadCompSummary()
+            findPreference<Preference>("remote_overlay_permission")?.summary =
+                getString(if (Settings.canDrawOverlays(requireContext())) R.string.remote_overlay_permission_granted
+                    else R.string.remote_overlay_permission_needed)
             sensorManager = requireContext().getSystemService(SensorManager::class.java)
             val light = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
             if (light == null || sensorManager?.registerListener(
