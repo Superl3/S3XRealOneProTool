@@ -31,7 +31,8 @@ internal object DexTasks {
 
     /** A parse report distinguishes an actual absent task from an unsupported/partial dump. */
     data class Snapshot(val tasks: List<Task>, val displays: Set<Int>, val incomplete: Set<Int>) {
-        fun completeFor(displayId: Int) = displayId in displays && displayId !in incomplete
+        fun completeFor(displayId: Int) = displayId in displays && displayId !in incomplete &&
+            tasks.any { it.displayId == displayId }
     }
 
     fun snapshot(output: String): Snapshot {
@@ -47,6 +48,8 @@ internal object DexTasks {
                 continue
             }
             if (line.trimStart().startsWith("RootTask ") || line.trimStart().startsWith("Stack ")) {
+                // An unrecognised root header could hide the task we are about to verify.
+                incomplete += displays
                 display = null
                 continue
             }

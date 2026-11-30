@@ -33,7 +33,7 @@ internal object SystemCursorQuery {
     val COMMAND = arrayOf(
         "/system/bin/sh",
         "-c",
-        "d=\$(dumpsys input); " +
+        "d=\$(dumpsys input) || exit \$?; " +
             "echo \"\$d\" | sed -n '/CursorStatesByDisplay/,/^  Display: /{p;/^  Display: /q;}'; " +
             "echo '$DECOR_MARKER'; " +
             "echo \"\$d\" | grep -iE 'name=[^,]*(decor|caption)' | grep 'frame=\\[' || true",

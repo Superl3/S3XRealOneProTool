@@ -215,6 +215,11 @@ class RemoteDexController(
 
     fun syncDisplay() {
         val selection = selectionProvider()
+        if (selection?.displayId != sessionDisplayId) {
+            windowMutationEpoch++
+            windowMutationBusy = false
+            restoreBounds.clear()
+        }
         android.util.Log.d(logTag, "syncDisplay selection=" + selection)
         if (selection == null) {
             // The panel goes away, so its ACTION_UP never comes: end a drag in progress here.
@@ -857,7 +862,8 @@ class RemoteDexController(
                     return
                 }
                 // Verify the same target still exists; never act on another app under a moved cursor.
-                if (windows.currentRef(s, target) == null) {
+                val still = windows.currentRef(s, target)
+                if (still == null || still.bounds != target.bounds) {
                     finish("창 제어 결과 확인 불가: 대상 창이 변경됨")
                     return
                 }
@@ -882,10 +888,9 @@ class RemoteDexController(
                             finish(if (result == DexTasks.Readback.APPLIED) null else "창 제어 결과 확인 불가: $result")
                         }
                     } else {
-                        val after = windows.currentRef(s, target)
-                        val changed = if (close) after == null else after != null && after.bounds != target.bounds
+                        val changed = windows.changedAtRef(s, target, close)
                         logAction("$name accessibility readback changed=$changed window=${target.id}")
-                        finish(if (changed) null else "창 제어 결과 확인 불가 (Shizuku로 재시도 권장)")
+                        finish(if (changed == true) null else "창 제어 결과 확인 불가 (Shizuku로 재시도 권장)")
                     }
                 }, 600L)
             }
@@ -905,7 +910,7 @@ class RemoteDexController(
                     return@listResult
                 }
                 if (restoreOnly && !DexTasks.fillsDisplay(task.bounds, s.width, s.height)) {
-                    captionFallback("task not display-sized; restore caption only", task, null)
+                    captionFallback("task not display-sized; restore caption only")
                     return@listResult
                 }
                 val key = s.displayId to task.id

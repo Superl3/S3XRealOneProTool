@@ -126,6 +126,13 @@ class RemoteControllerOverlay(
     private var displayActive = false
     private var overlayPermissionNotified = false
 
+    // The raw reader sees touches even when the notification shade is above our application
+    // overlay. A new raw gesture MUST have a matching Android DOWN delivered to this window.
+    private var rawWindowDownAt = -1L
+    private var rawWindowDownPoint: Pair<Float, Float>? = null
+    private var rawWindowAuthorized = false
+    private var latestRawFrame: TouchFrame? = null
+
     // Application overlays are deliberately below the notification shade/IME. Never fall back
     // to the higher accessibility overlay. Permission is opt-in from the app settings.
     private val overlayPermissionWatch = object : Runnable {
@@ -347,6 +354,11 @@ class RemoteControllerOverlay(
         onDisplayRotation = { rotation -> turnInPlace(rotation) },
         onScreenChange = { on ->
             // Screen off: nobody can hold the cursor through the panel, so the air mouse stops.
+            if (!on) {
+                rawWindowAuthorized = false
+                rawWindowDownPoint = null
+                latestRawFrame = null
+            }
             if (root != null) actions.setPanelExpanded(expanded && on)
             suggestion.onExpanded(expanded && on && root != null, SystemClock.uptimeMillis())
             suggestionChanged()
@@ -855,6 +867,12 @@ class RemoteControllerOverlay(
                 android.util.Log.d(logTag, "touch down at (" + event.x.toInt() + ", " + event.y.toInt() + ")")
                 closeMenuUnlessTouched()
                 touchRouter.panelDown(event.eventTime, first = true)
+                if (frame === root && touchRouter.rawActive) {
+                    rawWindowDownAt = event.eventTime
+                    rawWindowDownPoint = event.rawX to event.rawY
+                    rawWindowAuthorized = false
+                    latestRawFrame?.let { deliverAuthorizedRaw(it) }
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 closeMenuUnlessTouched()
@@ -1044,8 +1062,14 @@ class RemoteControllerOverlay(
                 })
             }
         }
+        val metrics = wm.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+        )
+        val shortSide = minOf(metrics.bounds.width() - insets.left - insets.right,
+            metrics.bounds.height() - insets.top - insets.bottom) - dp(16)
         addView(stack, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-            minOf(dp(284), dp(if (padMaximized) 284 else LANDSCAPE_HEIGHT_DP))))
+            minOf(dp(284), shortSide.coerceAtLeast(dp(48)))))
     }
 
     /** Size against the upright long side and reserve the edge-gesture margins. */
@@ -1381,13 +1405,13 @@ class RemoteControllerOverlay(
         momentary("◎", "커서를 화면 가운데로 (Recenter)") { actions.recenter() }
 
     /** Explicit close button for cases where the input filter cancels a long press.
-     * Fires on a deliberate tap/lift, not on initial contact or a cancelled touch. */
-    private fun closeWindowButton(): View = textButton("⊗").apply {
-        textSize = 23f
-        contentDescription = "커서 아래 DeX 창 닫기"
-        setTextColor(Color.rgb(255, 150, 150))
-        setOnClickListener { actions.closeActive() }
-    }
+     * Uses the same tap classifier as Back/Home, including its narrow filter-cancel case,
+     * and never fires just because a finger lands. */
+    private fun closeWindowButton(): View =
+        holdButton("⊗", "커서 아래 DeX 창 닫기", { actions.closeActive() }) {
+            actions.closeActive()
+            true
+        }.apply { setTextColor(Color.rgb(255, 150, 150)) }
 
     /** Tap: back. Long press: close the window under the cursor ([RemoteActions.closeActive]). */
     private fun backButton(): View =
@@ -1967,9 +1991,31 @@ class RemoteControllerOverlay(
      */
     fun rawTouchFrame(frame: TouchFrame) {
         if (!touchRouter.rawActive) return
+        latestRawFrame = frame
+        deliverAuthorizedRaw(frame)
+    }
+
+    private fun deliverAuthorizedRaw(frame: TouchFrame) {
+        if (!orientationTracker.screenOn || root?.isShown != true) return
+        if (!rawWindowAuthorized) {
+            val point = rawWindowDownPoint ?: return
+            if (abs(frame.uptimeMs - rawWindowDownAt) > 250L || naturalWidth <= 0 || naturalHeight <= 0) return
+            val hit = frame.contacts.any { contact ->
+                if (!contact.hasPosition) false else {
+                    val (x, y) = naturalToDisplay(contact.x, contact.y, phoneDisplay.rotation, naturalWidth, naturalHeight)
+                    abs(x - point.first) <= dp(32) && abs(y - point.second) <= dp(32)
+                }
+            }
+            if (!hit) return
+            rawWindowAuthorized = true
+        }
         val placement by lazy(LazyThreadSafetyMode.NONE) { rawPlacement() }
         touchRouter.rawFrame(frame) { contact -> placement?.invoke(contact) }
         schedulePadTick()
+        if (!frame.anyDown) {
+            rawWindowAuthorized = false
+            rawWindowDownPoint = null
+        }
     }
 
     /**
@@ -1979,6 +2025,9 @@ class RemoteControllerOverlay(
      */
     fun rawTouchStatus(available: Boolean) {
         if (available == touchRouter.rawActive) return
+        rawWindowAuthorized = false
+        rawWindowDownPoint = null
+        latestRawFrame = null
         android.util.Log.i(logTag, "touchpad input: " + if (available) "raw touchscreen frames" else "window touch events")
         touchRouter.rawStatus(available, SystemClock.uptimeMillis())
         schedulePadTick()
@@ -2054,6 +2103,9 @@ class RemoteControllerOverlay(
      * they lift.
      */
     private fun resetPad() {
+        rawWindowAuthorized = false
+        rawWindowDownPoint = null
+        latestRawFrame = null
         padView = null
         padOverlays = emptyList()
         menuPopup = null

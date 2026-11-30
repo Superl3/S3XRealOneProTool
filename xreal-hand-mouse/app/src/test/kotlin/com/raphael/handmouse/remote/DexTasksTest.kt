@@ -63,6 +63,8 @@ RootTask id=1 bounds=[0,0][1080,2340] displayId=0 userId=0
         val resized = list.replace("[558,120][1362,822]", "[0,0][1920,1080]")
         assertEquals(DexTasks.Readback.APPLIED, DexTasks.readback(task, target, DexTasks.snapshot(resized)))
         assertEquals(DexTasks.Readback.UNKNOWN, DexTasks.readback(task, null, DexTasks.snapshot("permission denied")))
+        assertEquals(DexTasks.Readback.UNKNOWN, DexTasks.readback(task, null,
+            DexTasks.snapshot("RootTask id=1 bounds=[0,0][1920,1080] displayId=73 userId=0")))
         val removed = list.lineSequence().filterNot { "taskId=12921:" in it }.joinToString("\n")
         assertEquals(DexTasks.Readback.APPLIED, DexTasks.readback(task, null, DexTasks.snapshot(removed)))
         val partial = list.replace("visible=true topActivity=ComponentInfo{y}", "unknown visibility")

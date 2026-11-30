@@ -87,6 +87,7 @@ class SettingsActivity : AppCompatActivity() {
          * a tooltip, which the system cuts at three lines) stay visible. */
         private val summaryAlwaysVisibleKeys = buttonKeys + listOf(
             KEY_DIM_START_LUX, KEY_HEAD_COMP, KEY_DATASET_LABEL, KEY_ENHANCE_DELETE_ORIGINAL, KEY_REC_GYRO_LOG,
+            "remote_overlay_permission",
         )
 
         @SuppressLint("RestrictedApi")
