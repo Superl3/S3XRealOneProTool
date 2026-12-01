@@ -1,5 +1,7 @@
 # Aura direct camera: passive USB Ethernet research
 
+Follow-up: [TCP control and explicit RGB START/STOP experiment](AURA_TCP_CONTROL_EXPERIMENT.md). Passive mode remains unchanged; activation requires a separate user-confirmed screen.
+
 Scope: Galaxy SM-S937N + Aura 3318:043A directly attached, wireless ADB. No other hardware. The 12/01 field report confirms no UVC VideoStreaming interface; NCM (IF1/2) and ECM (IF7/8) remain. Local test commit 15fe146 is not pushed, so preserve its fixture when testing this branch.
 
 Hypothesis: other XREAL hardware has been reported to offer RGB HEVC at TCP 52995, with BE command/length framing and 0x2785 video messages. Original taowen/ar-glass-lib repo could not be retrieved; indexed mirror text is weak evidence and not Aura verification. Pocket XR's GlassesNetwork describes the .2.1 and .1.1 links and a Shizuku fallback for Android bind failures. Its supported devices page still documents Aura 16.1.04 phone UVC removal. No external code copied. No camera activation command implemented.

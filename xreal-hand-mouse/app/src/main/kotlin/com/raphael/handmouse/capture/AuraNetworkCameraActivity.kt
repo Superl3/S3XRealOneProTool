@@ -1,6 +1,7 @@
 package com.raphael.handmouse.capture
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
@@ -73,6 +74,13 @@ class AuraNetworkCameraActivity : AppCompatActivity() {
             }
         }
         body.addView(runButton)
+        body.addView(Button(this).apply {
+            text = "TCP control / RGB start-stop experiment"
+            setOnClickListener {
+                if (!running) startActivity(Intent(this@AuraNetworkCameraActivity, AuraControlResearchActivity::class.java))
+                else line("Stop the passive probe before opening the control experiment.")
+            }
+        })
         exportButton = Button(this).apply {
             text = "Export candidate HEVC (local file)"; isEnabled = false
             setOnClickListener {

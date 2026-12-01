@@ -27,6 +27,10 @@ internal class AuraNetworkEvidence {
     private var used = 0
     private var command = 0
     private val types = mutableMapOf<Int, Int>()
+    private val offsets = mutableMapOf<Int, Int>()
+    private val retainedTypes = mutableSetOf<Int>()
+    private var retainedMessages = 0
+    private var sampleFull = false
     private val annex = ByteArrayOutputStream()
     var framingRejected = false
         private set
@@ -41,7 +45,8 @@ internal class AuraNetworkEvidence {
     val nalTypes: Map<Int, Int> get() = types.toMap()
     val hasParameterSets get() = listOf(32, 33, 34).all { (types[it] ?: 0) > 0 }
     val hasIrap get() = (16..23).any { (types[it] ?: 0) > 0 }
-    val candidate get() = annexMessages >= 2 && hasParameterSets && hasIrap
+    val candidate get() = retainedMessages >= 2 && listOf(32, 33, 34).all { it in retainedTypes } &&
+        (16..23).any { it in retainedTypes }
     val sampleSize get() = annex.size()
 
     fun feed(data: ByteArray, count: Int = data.size) {
@@ -81,40 +86,41 @@ internal class AuraNetworkEvidence {
     }
 
     private fun inspect(p: ByteArray) {
-        // The reported metadata prefix is about 97 bytes, not a proven fixed Aura offset.
-        // Require a valid two-byte HEVC header and never interpret the metadata as a NAL.
-        var first = -1
-        var i = 0
-        val found = mutableListOf<Int>()
-        while (i + 4 < p.size) {
+        fun codeLength(i: Int): Int {
+            if (i < 0 || i + 4 >= p.size || p[i] != 0.toByte() || p[i+1] != 0.toByte()) return 0
             val start = when {
-                p[i] == 0.toByte() && p[i+1] == 0.toByte() && p[i+2] == 1.toByte() -> 3
-                i + 5 < p.size && p[i] == 0.toByte() && p[i+1] == 0.toByte() &&
-                    p[i+2] == 0.toByte() && p[i+3] == 1.toByte() -> 4
-                else -> 0
+                p[i+2] == 1.toByte() -> 3
+                i + 5 < p.size && p[i+2] == 0.toByte() && p[i+3] == 1.toByte() -> 4
+                else -> return 0
             }
-            if (start == 0) { i++; continue }
             val h0 = p[i+start].toInt() and 255
             val h1 = p[i+start+1].toInt() and 255
-            val type = (h0 shr 1) and 63
-            if (h0 and 128 == 0 && h1 and 7 != 0 && type <= 40) {
-                if (first < 0) {
-                    if (i > 256) return
-                    first = i
-                }
-                found += type
-            }
-            i += start + 2
+            return if (h0 and 128 == 0 && h1 and 7 != 0 && (h0 shr 1) and 63 <= 40) start else 0
         }
-        if (first < 0 || found.isEmpty()) return
+        // 97 is the offset verified on 1S, not Aura. Prefer it to start-code-shaped
+        // metadata; fall back to a bounded candidate search and report the offset distribution.
+        val first = if (codeLength(97) > 0) 97 else (0..minOf(256, p.size - 5)).firstOrNull { codeLength(it) > 0 } ?: return
+        val found = mutableListOf<Int>()
+        var i = first
+        while (i + 4 < p.size) {
+            val len = codeLength(i)
+            if (len == 0) i++
+            else { found += (p[i+len].toInt() shr 1) and 63; i += len + 2 }
+        }
+        if (found.isEmpty()) return
         annexMessages++
+        offsets[first] = (offsets[first] ?: 0) + 1
         found.forEach { types[it] = (types[it] ?: 0) + 1 }
-        if (annex.size() + p.size - first <= MAX_SAMPLE) annex.write(p, first, p.size - first)
+        if (!sampleFull && annex.size() + p.size - first <= MAX_SAMPLE) {
+            annex.write(p, first, p.size - first)
+            retainedMessages++
+            retainedTypes += found
+        } else sampleFull = true // Never skip a message then append later ones to a broken sample.
     }
 
     /** Only explicit user export; never store or log camera bytes by default. */
     fun sample(): ByteArray? = if (candidate && annex.size() > 0) annex.toByteArray() else null
 
     fun summary() = "bytes=$bytes messages=$messages rgbHeaders=$rgbMessages annexMessages=$annexMessages " +
-        "nalTypes=$nalTypes parameterSets=$hasParameterSets irap=$hasIrap framingRejected=$framingRejected"
+        "nalTypes=$nalTypes offsets=$offsets sampleBytes=$sampleSize parameterSets=$hasParameterSets irap=$hasIrap framingRejected=$framingRejected"
 }
