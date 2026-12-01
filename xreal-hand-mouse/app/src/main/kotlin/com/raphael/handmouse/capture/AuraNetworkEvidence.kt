@@ -16,7 +16,7 @@ internal class AuraNetworkEvidence {
         fun peer(local: String): String? {
             val parts = local.split('.')
             if (parts.size != 4 || parts[0] != "169" || parts[1] != "254" ||
-                parts[2] !in listOf("1", "2") || parts[3].toIntOrNull() !in 2..254) return null
+                parts[2] !in listOf("1", "2") || (parts[3].toIntOrNull() ?: -1) !in 2..254) return null
             return "169.254.${parts[2]}.1"
         }
     }

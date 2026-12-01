@@ -146,10 +146,15 @@ class AuraNetworkCameraActivity : AppCompatActivity() {
                     for (port in listOf(AuraNetworkEvidence.RGB_PORT, AuraNetworkEvidence.SLAM_PORT)) {
                         if (!live()) break
                         val evidence = AuraNetworkEvidence()
+                        var attemptSocket: Socket? = null
                         try {
                             val s = route.network.socketFactory.createSocket()
-                            socket.set(s)
+                            attemptSocket = s
                             s.use {
+                                val registered = synchronized(this@AuraNetworkCameraActivity) {
+                                    if (!live()) false else { socket.set(s); true }
+                                }
+                                if (!registered) return@use
                                 if (!live()) return@use
                                 it.bind(InetSocketAddress(route.local, 0))
                                 it.connect(InetSocketAddress(route.peer, port), 1500)
@@ -172,7 +177,12 @@ class AuraNetworkCameraActivity : AppCompatActivity() {
                             else report("NETWORK_SERVICE_ONLY: no unsolicited bytes")
                         } catch (e: Exception) {
                             if (live()) report("TCP $port failed: ${e.javaClass.simpleName}: ${e.message}")
-                        } finally { socket.getAndSet(null)?.let { runCatching { it.close() } } }
+                        } finally {
+                            attemptSocket?.let { s ->
+                                socket.compareAndSet(s, null)
+                                runCatching { s.close() }
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) { report("Probe error: ${e.message}") }
@@ -189,6 +199,7 @@ class AuraNetworkCameraActivity : AppCompatActivity() {
         }, "AuraNetworkProbe").apply { isDaemon = true; start() }
     }
 
+    @Synchronized
     private fun stopProbe() {
         generation++
         running = false
