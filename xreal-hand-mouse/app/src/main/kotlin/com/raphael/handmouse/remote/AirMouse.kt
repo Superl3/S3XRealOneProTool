@@ -29,7 +29,8 @@ import kotlin.math.abs
  *   (or discard them for a tap). Captured samples move nothing and are not recorded either.
  * - [headRates] (glasses IMU, [HeadMotionSource]): while it returns fresh rates, the pointer
  *   follows the phone's rotation relative to the head, so turning the body or walking does not
- *   move it. Without them (no glasses IMU, stale) the phone's own rotation is used as before.
+ *   move it. With compensation requested, missing/stale samples inhibit gyro pointer motion;
+ *   phone-only control is available by explicitly disabling head compensation.
  *
  * Everything runs on the main thread (sensor callbacks, touchpad calls); not thread-safe.
  */
@@ -70,7 +71,7 @@ class AirMouse(
     /**
      * The head's current turn rates (e.g. [HeadMotionSource.latestRates]), called once per gyro
      * sample on the main thread. Null, a null result or rates older than 200 ms → no head
-     * compensation for that sample.
+     * compensation for that sample. A non-null provider returning no usable rates inhibits motion.
      */
     var headRates: (() -> HeadRates?)? = null
 
@@ -234,9 +235,18 @@ class AirMouse(
         if (now < frozenUntilMs) return
         val up = gravity ?: return
         val head = headRates?.invoke()?.takeIf { now - it.uptimeMs <= HEAD_RATES_MAX_AGE_MS }
+        if (headRates != null && head == null) {
+            pendingX = 0f; pendingY = 0f
+            history.clear(); capture.end()
+            headCompensating = false
+            return
+        }
         if ((head != null) != headCompensating) {
             headCompensating = head != null
             Log.d(TAG, if (headCompensating) "Head compensation on (glasses IMU)" else "Head compensation off")
+            pendingX = 0f; pendingY = 0f
+            history.clear(); capture.end()
+            return // do not integrate across a compensation-mode transition
         }
         val (dx, dy) = AirMouseMath.pointerDelta(
             gyro = rate,

@@ -23,9 +23,7 @@ data class HeadRates(val yaw: Float, val pitch: Float, val uptimeMs: Long)
  * The head's turn rates for the air mouse ([AirMouse.headRates]), so that turning the body or
  * walking (phone and head turn together) does not move the pointer.
  *
- * - Owns its own [XrealImuClient] (TCP 169.254.2.1:52998, retried every 3 s while started); it
- *   does not depend on the Eye camera service. When that service also reads the IMU (recording
- *   with the gyro log, head compensation), the glasses get a second connection.
+ * - Subscribes to the process-wide IMU reader independently of camera/recording.
  * - The IMU thread feeds every sample to a [HeadRateEstimator] and publishes an immutable
  *   [HeadRates]; the main thread reads it ([latestRates], [isLive]). Thread-safe.
  */
@@ -56,6 +54,7 @@ class HeadMotionSource(context: Context) {
         appContext,
         { failure ->
             val message = XrealImuClient.failureMessage(failure)
+            synchronized(lock) { estimator.reset(); latest = null; loggedFirst = false }
             lastFailure = message
             Log.w(TAG, message)
         },
@@ -67,6 +66,7 @@ class HeadMotionSource(context: Context) {
 
     /** The newest head rates, or null before the first usable sample or when it is older than [LIVE_MS]. */
     fun latestRates(): HeadRates? {
+        if (!client.isStreaming) return null
         val rates = latest ?: return null
         return if (SystemClock.uptimeMillis() - rates.uptimeMs <= LIVE_MS) rates else null
     }
@@ -110,6 +110,7 @@ class HeadMotionSource(context: Context) {
     private fun onSample(sample: ImuSample, localNs: Long) {
         synchronized(lock) {
             if (!running) return
+            if (latest?.let { localNs / 1_000_000L - it.uptimeMs !in 0..LIVE_MS } == true) estimator.reset()
             val ok = estimator.update(
                 gyro = Vec3(sample.gx, sample.gy, sample.gz),
                 accel = Vec3(sample.ax, sample.ay, sample.az),
