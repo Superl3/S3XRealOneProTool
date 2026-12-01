@@ -93,6 +93,7 @@ class CursorOverlay(private val hostContext: Context) {
     private var debugEnabled = false
     private var dimView: android.view.View? = null // Eye Tools fork: auto-dimming layer
     private var dimLevel = 0f
+    private var outdoorLift = 0f
 
     @Volatile private var targetX = 0f
     @Volatile private var targetY = 0f
@@ -180,8 +181,8 @@ class CursorOverlay(private val hostContext: Context) {
             visibility = if (debugEnabled) android.view.View.VISIBLE else android.view.View.GONE
         }
         val dim = android.view.View(winCtx).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
-            alpha = dimLevel
+            setBackgroundColor(if (outdoorLift > 0f) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
+            alpha = if (outdoorLift > 0f) outdoorLift else dimLevel
         }
         val root = FrameLayout(winCtx).apply {
             addView(dim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -367,7 +368,20 @@ class CursorOverlay(private val hostContext: Context) {
         val target = level.coerceIn(0f, 0.9f)
         if (kotlin.math.abs(target - dimLevel) < 0.01f) return
         dimLevel = target
-        dimView?.animate()?.alpha(target)?.setDuration(800)?.start()
+        if (outdoorLift == 0f) dimView?.animate()?.alpha(target)?.setDuration(800)?.start()
+    }
+
+    /** Global affine white lift, not a nonlinear shader. Reuses the non-touchable dim layer
+     * below our cursor; never installs a second overlay. */
+    fun setOutdoorLift(level: Float) {
+        val next = level.coerceIn(0f, 0.4f)
+        if (next == outdoorLift) return
+        outdoorLift = next
+        dimView?.let {
+            it.animate().cancel()
+            it.setBackgroundColor(if (next > 0f) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
+            it.alpha = if (next > 0f) next else dimLevel
+        }
     }
 
     fun setDebugEnabled(enabled: Boolean) {

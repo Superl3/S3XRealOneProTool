@@ -277,6 +277,10 @@
         <item>166</item>
         <item>300</item>
     </string-array>
+    <string name="remote_overlay_permission_title">Remote: display over other apps</string>
+    <string name="remote_overlay_permission_needed">Enable Eye Tools under Settings → Remote: display over other apps. This keeps the Remote below the notification shade.</string>
+    <string name="remote_overlay_permission_granted">Allowed. The Remote uses the normal application overlay layer.</string>
+    <string name="settings_dimming_title">Dimming settings</string>
     <string name="pref_cat_display">Display</string>
     <string name="pref_dim_auto">Auto-dim the glasses from the phone light sensor</string>
     <string name="pref_dim_auto_sum">Darkens the DeX screen in dim surroundings (software dimming, since the glasses brightness command is not public). Ignored while the phone is in a pocket.</string>
@@ -365,4 +369,5 @@
     <string name="pref_cat_remote">DeX Remote</string>
     <string name="pref_remote_tap_drag">Tap, then touch and slide to drag</string>
     <string name="pref_remote_tap_drag_sum">On the Remote touchpad, a touch that lands right after a tap (within 0.25 s) and slides drags from where it landed, like a laptop touchpad. Lifting it without sliding is a double click. Holding still before sliding drags either way.</string>
+    <string name="tile_outdoor_fx">Outdoor FX · DeX Lift</string>
 </resources>

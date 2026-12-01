@@ -147,6 +147,7 @@ class UvcCameraHelper(private val context: Context) {
      * reduzido e 2 nativos morreram idênticos) e NÃO conta. 2 strikes avançam o cursor pro
      * próximo candidato. Zera ao avançar (a semântica é "por candidato"). */
     private var activeSilenceStrikes = 0
+    private var previousProductId: Int? = null
 
     /** Subtipo de formato do candidato ATIVO, exposto pro serviço decidir qual decoder
      * instanciar (0x10 = HEVC/frame-based, 0x06 = MJPEG). Setado em [startStream] ao escolher o
@@ -174,6 +175,7 @@ class UvcCameraHelper(private val context: Context) {
         val width: Int,
         val height: Int,
         val formatSubtype: Int,
+        val interval100ns: Int = 166_666,
     )
 
     /**
@@ -348,6 +350,12 @@ class UvcCameraHelper(private val context: Context) {
             listener?.onLog("UVC stream already active — ignoring duplicate start")
             return
         }
+        val aura = AuraCameraPolicy.isAura(device.vendorId, device.productId)
+        if (previousProductId != device.productId) {
+            formatCandidateCursor = 0
+            activeSilenceStrikes = 0
+            previousProductId = device.productId
+        }
         listener?.onLog("Opening camera device...")
 
         val conn = usbManager.openDevice(device)
@@ -366,11 +374,14 @@ class UvcCameraHelper(private val context: Context) {
             if (iface.interfaceClass == USB_CLASS_VIDEO) {
                 when (iface.interfaceSubclass) {
                     UVC_SC_VIDEOCONTROL -> if (vcIface == null) vcIface = iface
-                    UVC_SC_VIDEOSTREAMING -> if (vsIface == null && iface.endpointCount > 0) {
+                    UVC_SC_VIDEOSTREAMING -> if (vsIface == null && iface.endpointCount > 0 && (!aura || (iface.alternateSetting == 0 && (0 until iface.endpointCount).any { e ->
+                        val ep = iface.getEndpoint(e)
+                        ep.direction == UsbConstants.USB_DIR_IN && ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK
+                    }))) {
                         vsIface = iface
                         for (e in 0 until iface.endpointCount) {
                             val ep = iface.getEndpoint(e)
-                            if (ep.direction == UsbConstants.USB_DIR_IN) {
+                            if (ep.direction == UsbConstants.USB_DIR_IN && (!aura || ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK)) {
                                 videoEndpoint = ep
                                 val epType = when (ep.type) {
                                     UsbConstants.USB_ENDPOINT_XFER_BULK -> "BULK"
@@ -387,8 +398,9 @@ class UvcCameraHelper(private val context: Context) {
         }
 
         if (vsIface == null || videoEndpoint == null) {
-            listener?.onError("No UVC streaming endpoint found")
+            listener?.onError(if (aura) "Aura has no bulk IN UVC endpoint on alternate 0; use the puck Camera2 path" else "No UVC streaming endpoint found")
             conn.close()
+            streamingConnection = null
             return
         }
 
@@ -427,17 +439,30 @@ class UvcCameraHelper(private val context: Context) {
         try {
             val raw = conn.rawDescriptors ?: ByteArray(0)
             UvcDiagnostics.describe(raw).forEach { listener?.onLog(it) }
-            rawDescriptorsCache = raw
+            rawDescriptorsCache = if (aura) null else raw
             appliedControls = null
             if (vcIface != null) {
-                applyCameraControls(conn, vcIface, raw)
-                logControlValues(conn, vcIface, raw)
+                if (!aura) {
+                    applyCameraControls(conn, vcIface, raw)
+                    logControlValues(conn, vcIface, raw)
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "UVC diagnostics failed: ${e.message}")
         }
 
-        formatCandidates = buildFormatCandidates(frameDescs)
+        formatCandidates = if (aura) {
+            val modes = AuraCameraPolicy.modes(conn.rawDescriptors ?: ByteArray(0), vsIface.id)
+            AuraCameraPolicy.order(modes, preferHevc = formatPreference != FormatPreference.MJPEG_FIRST,
+                largestHevc = formatPreference == FormatPreference.HEVC_NATIVE_FIRST).map {
+                UvcFrameDesc(it.format, it.frame, it.width, it.height, it.subtype, it.interval100ns)
+            }
+        } else buildFormatCandidates(frameDescs)
+        if (formatCandidates.isEmpty()) {
+            stopStream()
+            listener?.onError("Aura did not advertise a supported landscape MJPEG/HEVC mode")
+            return
+        }
         listener?.onLog("Format candidates (in order): " + formatCandidates.mapIndexed { idx, c ->
             "#$idx ${describeCandidate(c)}"
         }.joinToString())
@@ -456,11 +481,18 @@ class UvcCameraHelper(private val context: Context) {
         isStreaming = true
         streamThread = Thread({
             try {
-                negotiateStream(conn, vsIface, formatIndex, frameIndex)
-                listener?.onStreamStarted()
-                readAndDeliverFrames(conn, videoEndpoint)
+                if (aura) negotiateAuraStream(conn, vsIface, chosen) else negotiateStream(conn, vsIface, formatIndex, frameIndex)
+                if (isStreaming && !Thread.currentThread().isInterrupted) {
+                    listener?.onStreamStarted()
+                    readAndDeliverFrames(conn, videoEndpoint, aura)
+                }
             } catch (e: Exception) {
-                listener?.onError("Stream error: ${e.message}")
+                if (isStreaming && !Thread.currentThread().isInterrupted) {
+                    if (aura) {
+                        advanceFormatCandidate("Aura negotiation/stream failed: ${e.message}")
+                        listener?.onStreamStalled()
+                    } else listener?.onError("Stream error: ${e.message}")
+                }
                 Log.e(TAG, "Stream error", e)
             }
         }, "UVC-Stream").also { it.start() }
@@ -529,7 +561,41 @@ class UvcCameraHelper(private val context: Context) {
      * Lê bulk transfers com buffer fixo de 65536 bytes e delega a montagem de frames ao
      * [FrameAssembler] puro; frames completos são repassados ao listener.
      */
-    private fun readAndDeliverFrames(conn: UsbDeviceConnection, endpoint: UsbEndpoint) {
+    private fun negotiateAuraStream(conn: UsbDeviceConnection, vs: UsbInterface, mode: UvcFrameDesc) {
+        negotiatedMaxPayload = 0
+        val id = vs.id
+        check(conn.setInterface(vs)) { "Aura bulk alternate 0 unavailable" }
+        val lengthReply = ByteArray(2)
+        val gotLength = conn.controlTransfer(USB_RT_CLASS_IFACE_GET, 0x85, VS_PROBE_CONTROL shl 8, id, lengthReply, 2, 1000)
+        val reported = if (gotLength == 2) (lengthReply[0].toInt() and 255) or ((lengthReply[1].toInt() and 255) shl 8) else 0
+        val lengths = listOf(reported, 34, 26, 48).filter { it in listOf(26, 34, 48) }.distinct()
+        for (size in lengths) {
+            check(isStreaming && !Thread.currentThread().isInterrupted) { "Aura stream stopped" }
+            val request = ByteArray(size)
+            request[0] = 1
+            request[2] = mode.formatIndex.toByte()
+            request[3] = mode.frameIndex.toByte()
+            for (i in 0..3) request[4 + i] = (mode.interval100ns ushr (i * 8)).toByte()
+            if (conn.controlTransfer(USB_RT_CLASS_IFACE_SET, UVC_SET_CUR, VS_PROBE_CONTROL shl 8, id, request, size, 1000) != size) continue
+            if (!isStreaming || Thread.currentThread().isInterrupted) return
+            val reply = ByteArray(size)
+            val received = conn.controlTransfer(USB_RT_CLASS_IFACE_GET, UVC_GET_CUR, VS_PROBE_CONTROL shl 8, id, reply, size, 1000)
+            if (received !in listOf(26, 34, 48)) continue
+            if ((reply[2].toInt() and 255) != mode.formatIndex || (reply[3].toInt() and 255) != mode.frameIndex) continue
+            fun uint32(at: Int): Long = (0..3).fold(0L) { acc, i -> acc or ((reply[at + i].toLong() and 255L) shl (i * 8)) }
+            val interval = uint32(4)
+            if (interval == 0L) continue
+            if (!isStreaming || Thread.currentThread().isInterrupted) return
+            val accepted = reply.copyOf(received)
+            if (conn.controlTransfer(USB_RT_CLASS_IFACE_SET, UVC_SET_CUR, VS_COMMIT_CONTROL shl 8, id, accepted, accepted.size, 1000) != accepted.size) continue
+            negotiatedMaxPayload = uint32(22).takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt() ?: 0
+            listener?.onLog("Aura UVC committed fmt=${mode.formatIndex}/frm=${mode.frameIndex}, ${10_000_000.0 / interval}fps, payload=$negotiatedMaxPayload")
+            return
+        }
+        error("Aura rejected UVC probe/commit for ${describeCandidate(mode)}")
+    }
+
+    private fun readAndDeliverFrames(conn: UsbDeviceConnection, endpoint: UsbEndpoint, aura: Boolean = false) {
         val buffer = ByteArray(BULK_BUFFER_SIZE)
         val assembler = FrameAssembler(readSize = BULK_BUFFER_SIZE, maxPayloadSize = negotiatedMaxPayload)
 
@@ -539,6 +605,7 @@ class UvcCameraHelper(private val context: Context) {
         var silenceStartMs = 0L
         var stalled = false
         var deadEndpoint = false
+        val readStartedAt = SystemClock.elapsedRealtime()
 
         listener?.onLog("Starting bulk reads (buf=$BULK_BUFFER_SIZE maxPkt=${endpoint.maxPacketSize} maxPayload=$negotiatedMaxPayload)...")
 
@@ -552,7 +619,12 @@ class UvcCameraHelper(private val context: Context) {
         var headerErr = 0
         var noHeader = 0
 
-        while (isStreaming) {
+        while (isStreaming && !Thread.currentThread().isInterrupted) {
+            if (aura && frameCount == 0 && SystemClock.elapsedRealtime() - readStartedAt >= 4_000L) {
+                listener?.onLog("Aura: no recognizable camera frame after 4 seconds")
+                stalled = true
+                break
+            }
             val read = conn.bulkTransfer(endpoint, buffer, BULK_BUFFER_SIZE, BULK_TIMEOUT_MS)
 
             if (read <= 0) {
@@ -575,17 +647,17 @@ class UvcCameraHelper(private val context: Context) {
                         listener?.onLog("Endpoint stalled: $timeoutCount failures in ${silenceMs}ms ($frameCount frames in this stream) — recovering")
                         stalled = true
                         deadEndpoint = true
-                        listener?.onStreamStalled()
+                        if (!aura) listener?.onStreamStalled()
                         break
                     }
 
                     // Silêncio REAL (endpoint vivo, sem dados): tolera até a janela da fase —
                     // se a câmera retomar antes, nenhum restart acontece (cursor só congela).
-                    val silenceLimitMs = if (frameCount < WARMUP_FRAMES) STALL_SILENCE_STARTUP_MS else STALL_SILENCE_MID_STREAM_MS
+                    val silenceLimitMs = if (aura && frameCount == 0) 4_000L else if (frameCount < WARMUP_FRAMES) STALL_SILENCE_STARTUP_MS else STALL_SILENCE_MID_STREAM_MS
                     if (silenceMs >= silenceLimitMs) {
                         listener?.onLog("Stall: ${silenceMs}ms without data ($frameCount frames in this stream) — recovering")
                         stalled = true
-                        listener?.onStreamStalled()
+                        if (!aura) listener?.onStreamStalled()
                         break
                     }
                 }
@@ -639,7 +711,10 @@ class UvcCameraHelper(private val context: Context) {
         // acontece igual em qualquer formato — e NÃO conta. Qualquer stream com >= 1 frame zera
         // os strikes do candidato ativo; 2 strikes avançam o cursor pro próximo candidato. Só faz
         // sentido enquanto não estamos no último candidato (o nativo é rede de segurança final).
-        if (formatCandidateCursor < formatCandidates.lastIndex) {
+        if (aura && stalled && isStreaming && !Thread.currentThread().isInterrupted) {
+            if (frameCount == 0 && !deadEndpoint) advanceFormatCandidate("Aura no video in advertised mode")
+            listener?.onStreamStalled()
+        } else if (!aura && formatCandidateCursor < formatCandidates.lastIndex) {
             if (frameCount > 0) {
                 activeSilenceStrikes = 0
             } else if (stalled && !deadEndpoint) {

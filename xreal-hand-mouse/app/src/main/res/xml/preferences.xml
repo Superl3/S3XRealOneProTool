@@ -255,7 +255,11 @@
             android:summary="@string/pref_btn_clear_sum" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_display">
+    <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
+        <Preference android:key="aura_network_camera" android:title="Aura direct camera research" android:summary="Probe USB Ethernet video candidates (read-only; no activation)" />
+        <Preference android:key="outdoor_fx"
+            android:title="Outdoor Vision FX (Alpha)"
+            android:summary="DeX Black Lift / GPU shader mirror" />
         <SwitchPreferenceCompat
             android:key="dim_auto"
             android:defaultValue="true"
@@ -284,6 +288,10 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/pref_cat_background">
+        <Preference
+            android:key="remote_overlay_permission"
+            android:title="@string/remote_overlay_permission_title"
+            android:summary="@string/remote_overlay_permission_needed" />
         <SwitchPreferenceCompat
             android:key="bg_manual_connect"
             android:defaultValue="true"

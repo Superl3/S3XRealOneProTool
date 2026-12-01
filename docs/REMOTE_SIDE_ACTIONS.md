@@ -1,0 +1,9 @@
+# Remote usability: side actions and dimming shortcuts
+
+Follow-up to the 2026-11-19 remote UX work, on the Aura camera alpha branch.
+
+- Portrait and landscape: left rail Back/Home; right rail Recenter/Maximize. Rails remain adjacent to the pad even when settings are open or the pad is enlarged. Recenter is a one-touch operation using the existing cursor recenter action; Air Mouse and Home holds still recenter as before. Back hold still closes the active window.
+- Always-visible Air Mouse: immediately right of the more menu; when auxiliary overlay controls are hidden in enlarged mode the Air Mouse, enlarge/shrink and both rails stay available. More menu is keyboard/settings/quick apps. Rotation suggestion moved to the bottom-centre of the pad to avoid a crowded top row. The side rails are outside the actual touchpad and thus already classified as PANEL (not PAD) by rawPlacement.
+- Dimming: the Remote setting taps to toggle and holds to open the dedicated display preference screen (same saved preferences and live ambient lux, threshold and max dim percentage). System Quick Settings long click uses Android's ACTION_QS_TILE_PREFERENCES with the component extra; the router is protected by BIND_QUICK_SETTINGS_TILE. Other tile long presses retain the previous app-info destination; if the OEM supplies no component, default to dimming.
+- Pure layout budget tests added. Verify actual panel bounds and gesture exclusion in portrait/landscape/rotated hold, normal/enlarged, settings open/closed and higher display zoom. Check Air Mouse toggle and single-tap recenter, hold shortcuts, side buttons while dragging, and raw touch not mistaken for pad input.
+- Verify dim long press never flips the switch, short tap flips once, both detailed settings entry points and live settings updates; confirm other tiles' long-click fallback on Samsung One UI. Test on a real display. No claim of a successful Android build or hardware run.

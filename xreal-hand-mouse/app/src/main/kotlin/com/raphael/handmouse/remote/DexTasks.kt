@@ -26,30 +26,80 @@ internal object DexTasks {
         val visible: Boolean,
     )
 
-    private val ROOT = Regex("""^\s*RootTask id=\d+ .*displayId=(-?\d+)""")
-    private val TASK = Regex("""^\s*taskId=(\d+): (\S+) bounds=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\].*visible=(true|false)""")
+    private val ROOT = Regex("""^\s*(?:RootTask|Stack)\s+id=\d+\b.*?\bdisplayId\s*=\s*(-?\d+)\b""")
+    private val TASK = Regex("""^\s*taskId\s*=\s*(\d+):\s*(\S+)\s+bounds=\[\s*(-?\d+),\s*(-?\d+)\s*\]\s*\[\s*(-?\d+),\s*(-?\d+)\s*\].*?\bvisible=(true|false)\b""")
 
-    /** Tasks of `am stack list` [output], each tagged with the display of its root task. */
-    fun parse(output: String): List<Task> {
+    /** A parse report distinguishes an actual absent task from an unsupported/partial dump. */
+    data class Snapshot(val tasks: List<Task>, val displays: Set<Int>, val incomplete: Set<Int>) {
+        fun completeFor(displayId: Int) = displayId in displays && displayId !in incomplete &&
+            tasks.any { it.displayId == displayId }
+    }
+
+    fun snapshot(output: String): Snapshot {
         var display: Int? = null
+        val displays = mutableSetOf<Int>()
+        val incomplete = mutableSetOf<Int>()
         val tasks = ArrayList<Task>()
         for (line in output.lineSequence()) {
-            ROOT.find(line)?.let {
-                display = it.groupValues[1].toInt()
-                return@let
+            val root = ROOT.find(line)
+            if (root != null) {
+                display = root.groupValues[1].toIntOrNull()
+                display?.let { displays += it }
+                continue
             }
-            val m = TASK.find(line) ?: continue
+            if (line.trimStart().startsWith("RootTask ") || line.trimStart().startsWith("Stack ")) {
+                // An unrecognised root header could hide the task we are about to verify.
+                incomplete += displays
+                display = null
+                continue
+            }
             val d = display ?: continue
+            if (!line.trimStart().startsWith("taskId")) continue
+            val m = TASK.find(line)
+            if (m == null) { incomplete += d; continue }
             val g = m.groupValues
-            tasks += Task(
-                id = g[1].toInt(),
-                displayId = d,
-                component = g[2],
-                bounds = Bounds(g[3].toInt(), g[4].toInt(), g[5].toInt(), g[6].toInt()),
-                visible = g[7] == "true",
-            )
+            val task = runCatching {
+                Task(g[1].toInt(), d, g[2], Bounds(g[3].toInt(), g[4].toInt(), g[5].toInt(), g[6].toInt()), g[7] == "true")
+            }.getOrNull()
+            if (task == null) incomplete += d else tasks += task
         }
-        return tasks
+        return Snapshot(tasks, displays, incomplete)
+    }
+
+    fun parse(output: String): List<Task> = snapshot(output).tasks
+
+    /** Match the actual accessibility target by package and/or its bounds. Do not pick a
+     * different overlapping app just because its window is smaller. */
+    fun selectWindowTask(tasks: List<Task>, displayId: Int, x: Float?, y: Float?,
+                         windowBounds: Bounds?, packageName: String?): Task? {
+        val apps = tasks.filter {
+            it.displayId == displayId && it.visible && it.bounds.width > 0 && it.bounds.height > 0 &&
+                it.component != "unknown" && !isLauncher(it.component)
+        }
+        val candidates = if (packageName != null) apps.filter { it.component.substringBefore('/') == packageName } else apps
+        if (windowBounds != null) {
+            val same = candidates.filter { near(it.bounds, windowBounds) }
+            if (same.size == 1) return same.single()
+            if (same.size > 1) return null
+            if (packageName == null) return null
+        }
+        if (packageName != null && candidates.size == 1) return candidates.single()
+        if (x == null || y == null) return null
+        return candidates.filter { it.bounds.contains(x, y) }.singleOrNull()
+    }
+
+    enum class Readback { APPLIED, UNCHANGED, OTHER_CHANGE, UNKNOWN }
+
+    fun readback(before: Task, expected: Bounds?, report: Snapshot): Readback {
+        if (!report.completeFor(before.displayId)) return Readback.UNKNOWN
+        val sameId = report.tasks.filter { it.id == before.id }
+        if (sameId.isEmpty()) return if (expected == null) Readback.APPLIED else Readback.OTHER_CHANGE
+        val current = sameId.singleOrNull() ?: return Readback.UNKNOWN
+        if (current.displayId != before.displayId ||
+            current.component.substringBefore('/') != before.component.substringBefore('/')) return Readback.OTHER_CHANGE
+        if (!current.visible) return Readback.OTHER_CHANGE
+        if (expected != null && near(current.bounds, expected)) return Readback.APPLIED
+        return if (near(current.bounds, before.bounds)) Readback.UNCHANGED else Readback.OTHER_CHANGE
     }
 
     /**
@@ -96,7 +146,7 @@ internal object DexTasks {
 
     fun removeCommand(taskId: Int) = arrayOf("/system/bin/sh", "-c", "am stack remove $taskId")
 
-    private fun isLauncher(component: String) = "launcher" in component.lowercase()
+    internal fun isLauncher(component: String) = "launcher" in component.lowercase()
 
     private fun near(a: Bounds, b: Bounds, slack: Int = 8) =
         kotlin.math.abs(a.left - b.left) <= slack && kotlin.math.abs(a.top - b.top) <= slack &&

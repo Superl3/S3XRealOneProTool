@@ -231,6 +231,10 @@
         <item>1/60초</item>
         <item>1/30초 — 밤에 가장 밝음, 움직임 번짐 (프레임이 절반으로 줄 수 있음)</item>
     </string-array>
+    <string name="remote_overlay_permission_title">리모트: 다른 앱 위에 표시</string>
+    <string name="remote_overlay_permission_needed">Eye Tools 설정 → 리모트: 다른 앱 위에 표시 권한을 허용하세요. 리모트가 알림창 아래에 표시됩니다.</string>
+    <string name="remote_overlay_permission_granted">허용됨. 리모트는 일반 앱 오버레이 레이어에 표시됩니다.</string>
+    <string name="settings_dimming_title">디밍 세부 설정</string>
     <string name="pref_cat_display">디스플레이</string>
     <string name="pref_dim_auto">폰 조도 센서로 안경 화면 자동 디밍</string>
     <string name="pref_dim_auto_sum">주변이 어두우면 DeX 화면을 어둡게 합니다 (소프트웨어 디밍 — 안경 자체 밝기 명령은 비공개). 폰이 주머니 속이면 무시.</string>
@@ -306,4 +310,5 @@
     <string name="pref_cat_remote">DeX Remote</string>
     <string name="pref_remote_tap_drag">탭 후 다시 대고 밀어 드래그</string>
     <string name="pref_remote_tap_drag_sum">Remote 터치패드에서 탭한 직후(0.25초 안)에 다시 대고 밀면 노트북 터치패드처럼 닿은 곳부터 드래그합니다. 밀지 않고 떼면 더블 클릭입니다. 길게 누른 뒤 밀기는 이 설정과 관계없이 드래그입니다.</string>
+    <string name="tile_outdoor_fx">야외 FX · DeX 암부 밝히기</string>
 </resources>

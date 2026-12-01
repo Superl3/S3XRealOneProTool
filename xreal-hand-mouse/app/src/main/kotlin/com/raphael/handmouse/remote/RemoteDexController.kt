@@ -177,6 +177,8 @@ class RemoteDexController(
      * window buttons are ignored meanwhile.
      */
     private var windowActionPending = false
+    private var windowMutationBusy = false
+    private var windowMutationEpoch = 0
 
     /** Acts for the waiting window button without the shell's reading; dropped with the shell. */
     private var windowActionTimeout: Runnable? = null
@@ -213,6 +215,11 @@ class RemoteDexController(
 
     fun syncDisplay() {
         val selection = selectionProvider()
+        if (selection?.displayId != sessionDisplayId) {
+            windowMutationEpoch++
+            windowMutationBusy = false
+            restoreBounds.clear()
+        }
         android.util.Log.d(logTag, "syncDisplay selection=" + selection)
         if (selection == null) {
             // The panel goes away, so its ACTION_UP never comes: end a drag in progress here.
@@ -254,6 +261,9 @@ class RemoteDexController(
         cursorQueryRunning = false
         cursorQueryWaiters.clear()
         windowActionPending = false
+        windowMutationBusy = false
+        windowMutationEpoch++
+        restoreBounds.clear()
         windowActionTimeout?.let(mainHandler::removeCallbacks)
         windowActionTimeout = null
     }
@@ -497,6 +507,10 @@ class RemoteDexController(
                 snapshot?.cursor != null -> block(snapshot.cursor, "dumpsys", decor)
                 else -> block(hoverPoint(s), "hover", decor)
             }
+        }
+        if (!shellBridge().permissionGranted) {
+            act(null)
+            return
         }
         val timeout = Runnable {
             logAction("$name: no shell answer within $WINDOW_ACTION_SHELL_WAIT_MS ms; acting without it")
@@ -814,93 +828,133 @@ class RemoteDexController(
         return "UNAVAILABLE, global action $globalAction -> $ok"
     }
 
-    override fun toggleMaximize() {
-        val s = bounds()
-        if (s == null) {
-            logAction("toggleMaximize: no display")
+    override fun toggleMaximize() = mutateWindow(close = false, restoreOnly = false)
+
+    override fun restoreIfMaximized() = mutateWindow(close = false, restoreOnly = true)
+
+    /** Pre-maximize bounds, stored only after a verified resize, keyed by display and task. */
+    private val restoreBounds = HashMap<Pair<Int, Int>, DexTasks.Bounds>()
+
+    private fun mutateWindow(close: Boolean, restoreOnly: Boolean) {
+        val s = bounds() ?: return windowFailure("외부 화면 없음")
+        val name = if (close) "closeActive" else if (restoreOnly) "restoreIfMaximized" else "toggleMaximize"
+        if (windowMutationBusy || windowActionPending) {
+            windowFailure("이전 창 제어 확인 중")
             return
         }
-        withActionCursor(s, "toggleMaximize") { p, source, decor ->
-            withDexTask(s, p, "toggleMaximize") { task ->
-                if (task == null) {
-                    val before = windows.boundsAt(s, p?.first, p?.second)
-                    val ok = windows.toggleMaximize(s, p?.first, p?.second, decor)
-                    // The accessibility window keeps reporting its pre-maximize bounds on DeX (measured
-                    // 2026-11-19), so remember which window this toggle maximized for the long-press restore.
-                    if (ok && before != null) {
-                        val b = DexTasks.Bounds(before.left, before.top, before.right, before.bottom)
-                        accessibilityMaximized = if (DexTasks.fillsDisplay(b, s.width, s.height)) null else b
+        windowMutationBusy = true
+        val epoch = ++windowMutationEpoch
+        fun live() = windowMutationBusy && windowMutationEpoch == epoch && selectionProvider()?.displayId == s.displayId
+        fun finish(message: String? = null) {
+            if (windowMutationEpoch != epoch) return
+            windowMutationBusy = false
+            if (message != null && selectionProvider()?.displayId == s.displayId) windowFailure(message)
+        }
+        withActionCursor(s, name) { point, source, decor ->
+            if (!live()) { finish(); return@withActionCursor }
+            val ref = windows.refAt(s, point?.first, point?.second)
+            val bridge = shellBridge()
+            fun captionFallback(reason: String, task: DexTasks.Task? = null, expected: DexTasks.Bounds? = null) {
+                if (!live()) { finish(); return }
+                val target = ref
+                if (target == null) {
+                    finish("창 제어 실패: 대상 창을 확인할 수 없음")
+                    return
+                }
+                // Verify the same target still exists; never act on another app under a moved cursor.
+                val still = windows.currentRef(s, target)
+                if (still == null || still.bounds != target.bounds) {
+                    finish("창 제어 결과 확인 불가: 대상 창이 변경됨")
+                    return
+                }
+                logAction("$name caption fallback: $reason window=${target.id}")
+                if (!windows.performAtRef(s, target, close, restoreOnly, decor)) {
+                    finish("창 제어 실패: 제목 표시줄을 찾을 수 없음" +
+                        if (!bridge.permissionGranted) " (Shizuku 확인)" else "")
+                    return
+                }
+                mainHandler.postDelayed({
+                    if (!live()) { finish(); return@postDelayed }
+                    if (task != null && bridge.permissionGranted) {
+                        bridge.runCommand(DexTasks.LIST_COMMAND) { code, output ->
+                            if (!live()) { finish(); return@runCommand }
+                            val result = if (code == 0) DexTasks.readback(task, expected, DexTasks.snapshot(output))
+                                else DexTasks.Readback.UNKNOWN
+                            logAction("$name caption readback=$result task=${task.id}")
+                            if (result == DexTasks.Readback.APPLIED && !close && expected != null &&
+                                DexTasks.fillsDisplay(expected, s.width, s.height)) {
+                                restoreBounds[s.displayId to task.id] = task.bounds
+                            }
+                            finish(if (result == DexTasks.Readback.APPLIED) null else "창 제어 결과 확인 불가: $result")
+                        }
+                    } else {
+                        val changed = windows.changedAtRef(s, target, close)
+                        logAction("$name accessibility readback changed=$changed window=${target.id}")
+                        finish(if (changed == true) null else "창 제어 결과 확인 불가 (Shizuku로 재시도 권장)")
                     }
-                    logAction("toggleMaximize point=$p ($source) display=${s.displayId} accessibility -> $ok")
-                    return@withDexTask
-                }
-                val next = DexTasks.toggleBounds(task.bounds, s.width, s.height, restoreBounds[task.id])
-                if (next.width == s.width && next.height == s.height) restoreBounds[task.id] = task.bounds
-                shellBridge().runCommand(DexTasks.resizeCommand(task.id, next)) { code, out ->
-                    logAction("toggleMaximize point=$p ($source) task=${task.id} ${task.component} " +
-                        "${task.bounds} -> $next exit=$code ${out.trim().take(120)}")
-                }
+                }, 600L)
             }
-        }
-    }
-
-    /**
-     * Like [toggleMaximize], but only for a window that fills the DeX display now: the shell task's
-     * bounds say so (spec section Q), or, without the shell, the accessibility window's. A smaller
-     * window is left alone, so the long press never maximizes.
-     */
-    override fun restoreIfMaximized() {
-        val s = bounds()
-        if (s == null) {
-            logAction("restoreIfMaximized: no display")
-            return
-        }
-        withActionCursor(s, "restoreIfMaximized") { p, source, decor ->
-            withDexTask(s, p, "restoreIfMaximized") { task ->
+            if (!bridge.permissionGranted) {
+                captionFallback("Shizuku unavailable")
+                return@withActionCursor
+            }
+            bridge.runCommand(DexTasks.LIST_COMMAND) listResult@{ code, output ->
+                if (!live()) { finish(); return@listResult }
+                val snapshot = DexTasks.snapshot(output)
+                val wb = ref?.bounds?.let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) }
+                val task = if (code == 0 && snapshot.completeFor(s.displayId))
+                    DexTasks.selectWindowTask(snapshot.tasks, s.displayId, point?.first, point?.second, wb, ref?.packageName) else null
                 if (task == null) {
-                    val window = windows.boundsAt(s, p?.first, p?.second)
-                    val wb = window?.let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) }
-                    val full = wb != null && (DexTasks.fillsDisplay(wb, s.width, s.height) || wb == accessibilityMaximized)
-                    val ok = windows.restoreIfMaximized(s, p?.first, p?.second) ||
-                        (full && windows.toggleMaximize(s, p?.first, p?.second, decor))
-                    if (ok) accessibilityMaximized = null
-                    logAction("restoreIfMaximized point=$p ($source) display=${s.displayId} window=$window accessibility -> " +
-                        if (ok || full) ok.toString() else "not maximized")
-                    return@withDexTask
+                    logAction("$name no unambiguous task display=${s.displayId} exit=$code window=$wb")
+                    captionFallback("task lookup unavailable or ambiguous")
+                    return@listResult
                 }
-                if (!DexTasks.fillsDisplay(task.bounds, s.width, s.height)) {
-                    logAction("restoreIfMaximized point=$p ($source) task=${task.id} ${task.bounds}: not maximized")
-                    return@withDexTask
+                if (restoreOnly && !DexTasks.fillsDisplay(task.bounds, s.width, s.height)) {
+                    captionFallback("task not display-sized; restore caption only")
+                    return@listResult
                 }
-                val next = DexTasks.toggleBounds(task.bounds, s.width, s.height, restoreBounds[task.id])
-                shellBridge().runCommand(DexTasks.resizeCommand(task.id, next)) { code, out ->
-                    logAction("restoreIfMaximized point=$p ($source) task=${task.id} ${task.component} " +
-                        "${task.bounds} -> $next exit=$code ${out.trim().take(120)}")
+                val key = s.displayId to task.id
+                val expected = if (close) null else DexTasks.toggleBounds(task.bounds, s.width, s.height, restoreBounds[key])
+                val command = if (expected == null) DexTasks.removeCommand(task.id) else DexTasks.resizeCommand(task.id, expected)
+                logAction("$name point=$point ($source) task=${task.id} ${task.component} ${task.bounds} -> $expected")
+                bridge.runCommand(command) commandResult@{ exit, out ->
+                    if (!live()) { finish(); return@commandResult }
+                    logAction("$name command exit=$exit ${out.trim().take(240)}; verifying")
+                    if (exit == RemoteShellBridge.COMMAND_NOT_RUN) {
+                        captionFallback("shell command not run", task, expected)
+                        return@commandResult
+                    }
+                    fun verify(retry: Boolean) {
+                        if (!live()) { finish(); return }
+                        bridge.runCommand(DexTasks.LIST_COMMAND) readResult@{ readExit, readOut ->
+                            if (!live()) { finish(); return@readResult }
+                            val result = if (readExit == 0) DexTasks.readback(task, expected, DexTasks.snapshot(readOut))
+                                else DexTasks.Readback.UNKNOWN
+                            logAction("$name task=${task.id} readback=$result exit=$readExit")
+                            when (result) {
+                                DexTasks.Readback.APPLIED -> {
+                                    if (expected == null) restoreBounds.remove(key)
+                                    else if (DexTasks.fillsDisplay(expected, s.width, s.height)) restoreBounds[key] = task.bounds
+                                    else restoreBounds.remove(key)
+                                    finish()
+                                }
+                                DexTasks.Readback.UNCHANGED -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
+                                    else captionFallback("task unchanged after command", task, expected)
+                                DexTasks.Readback.UNKNOWN -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
+                                    else finish("창 제어 결과 확인 불가: 작업 목록을 읽지 못함")
+                                DexTasks.Readback.OTHER_CHANGE -> finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
+                            }
+                        }
+                    }
+                    mainHandler.postDelayed({ verify(true) }, 300L)
                 }
             }
         }
     }
 
-    /** Pre-maximize bounds of the window the accessibility path last maximized (see toggleMaximize). */
-    private var accessibilityMaximized: DexTasks.Bounds? = null
-
-    /** Bounds a task had before [toggleMaximize] filled the DeX screen, by task id. */
-    private val restoreBounds = HashMap<Int, DexTasks.Bounds>()
-
-    /**
-     * Finds the DeX task under [p] with `am stack list` (spec section Q) and runs [block] with it, or
-     * with null when the shell cannot answer or no task matches, so the caller falls back to the
-     * accessibility path.
-     */
-    private fun withDexTask(s: DisplayBounds, p: Pair<Float, Float>?, name: String, block: (DexTasks.Task?) -> Unit) {
-        val window = windows.boundsAt(s, p?.first, p?.second)
-            ?.let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) }
-        shellBridge().runCommand(DexTasks.LIST_COMMAND) { code, output ->
-            if (selectionProvider()?.displayId != s.displayId) return@runCommand
-            val task = if (code == 0) DexTasks.target(DexTasks.parse(output), s.displayId, p?.first, p?.second, window) else null
-            if (task == null) logAction("$name: no DeX task via am (exit=$code window=$window)")
-            block(task)
-        }
+    private fun windowFailure(message: String) {
+        android.util.Log.w(logTag, message)
+        Toast.makeText(service, message, Toast.LENGTH_SHORT).show()
     }
 
     override fun minimizeActive() {
@@ -915,50 +969,7 @@ class RemoteDexController(
         }
     }
 
-    override fun closeActive() {
-        val s = bounds()
-        if (s == null) {
-            logAction("closeActive: no display")
-            return
-        }
-        withActionCursor(s, "closeActive") { p, source, decor ->
-            withDexTask(s, p, "closeActive") { task ->
-                if (task == null) {
-                    closeByAccessibility(s, p, source, decor)
-                    return@withDexTask
-                }
-                shellBridge().runCommand(DexTasks.removeCommand(task.id)) { code, out ->
-                    logAction("closeActive point=$p ($source) task=${task.id} ${task.component} exit=$code ${out.trim().take(120)}")
-                    if (code != 0) closeByAccessibility(s, p, source, decor)
-                }
-            }
-        }
-    }
-
-    private fun closeByAccessibility(
-        s: DisplayBounds,
-        p: Pair<Float, Float>?,
-        source: String,
-        decor: List<SystemCursorQuery.Frame>?,
-    ) {
-        run {
-            // closeApp closes the top-most window at its point; closePoint makes that the window the
-            // other buttons would pick (not the desktop, the active one when the cursor never moved).
-            val target = windows.closePoint(s, p?.first, p?.second)
-            if (target == null) {
-                logAction("closeActive point=$p ($source) display=${s.displayId} -> no window")
-                return@run
-            }
-            var ok = windowController.closeApp(target.first, target.second, s)
-            if (!ok) {
-                // closeApp gives up on a display-sized window, but a maximized DeX window still has
-                // a caption, whose buttons are not in the accessibility tree; tapped only with
-                // evidence of that caption (RemoteWindowActions.tapCaptionAt).
-                ok = windows.tapCaptionAt(s, target.first, target.second, RemoteWindowActions.CaptionButton.CLOSE, decor)
-            }
-            logAction("closeActive point=$p ($source) target=$target display=${s.displayId} accessibility -> $ok")
-        }
-    }
+    override fun closeActive() = mutateWindow(close = true, restoreOnly = false)
 
     override fun swipeActive(up: Boolean) {
         if (useSystemCursor()) {
