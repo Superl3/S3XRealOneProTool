@@ -256,6 +256,9 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
+        <Preference android:key="outdoor_fx"
+            android:title="Outdoor Vision FX (Alpha)"
+            android:summary="DeX Black Lift / GPU shader mirror" />
         <SwitchPreferenceCompat
             android:key="dim_auto"
             android:defaultValue="true"

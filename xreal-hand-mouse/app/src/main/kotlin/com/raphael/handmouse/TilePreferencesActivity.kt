@@ -17,8 +17,12 @@ class TilePreferencesActivity : Activity() {
             val tile = intent.getParcelableExtra(Intent.EXTRA_COMPONENT_NAME, ComponentName::class.java)
             val dimTile = ComponentName(this, DimTileService::class.java)
             // Some OEMs omit the component extra. Default to dimming only in that case.
-            val destination = if (tile == null || tile == dimTile) SettingsActivity.dimmingIntent(this)
-                else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            val destination = when (tile) {
+                ComponentName(this, com.raphael.handmouse.fx.OutdoorFxTile::class.java) ->
+                    Intent(this, com.raphael.handmouse.fx.OutdoorFxActivity::class.java)
+                null, dimTile -> SettingsActivity.dimmingIntent(this)
+                else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            }
             startActivity(destination)
         }
         finish()
