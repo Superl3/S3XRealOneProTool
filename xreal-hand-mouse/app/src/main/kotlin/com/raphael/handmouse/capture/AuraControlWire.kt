@@ -12,7 +12,8 @@ internal object AuraControlWire {
     const val PORT = 52999
     const val MAX_BODY = 512 * 1024
     enum class Command(val id: Int, val mutation: Boolean) {
-        VERSION(0x271d, false), RGB_STATE(0x2784, false), RGB_CONFIG(0x2803, false),
+        VERSION(0x271d, false), FACTORY_CALIBRATION(0x271f, false), SPATIAL_ANCHOR_STATE(10404, false),
+        RGB_STATE(0x2784, false), RGB_CONFIG(0x2803, false),
         RGB_START(0x2781, true), RGB_STOP(0x2782, true)
     }
     data class Reply(val status: Int?, val number: Int?, val text: String?) {

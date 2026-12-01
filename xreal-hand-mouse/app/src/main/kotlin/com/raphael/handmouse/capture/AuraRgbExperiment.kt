@@ -11,19 +11,21 @@ internal class AuraRgbExperiment(
     private val sameTarget: () -> Boolean,
     private val continueReading: () -> Boolean,
     private val log: (String) -> Unit,
+    private val calibrationSummary: (String) -> String = { "JSON content withheld; structural summary unavailable" },
 ) {
-    enum class Mode { VERSION, RGB_STATE, RGB_CONFIG, RGB_TRIAL }
-    data class Result(val verdict: String, val sample: ByteArray? = null)
+    enum class Mode { VERSION, RGB_STATE, RGB_CONFIG, RGB_TRIAL, FACTORY_CALIBRATION, NATIVE_OBSERVE }
+    data class Result(val verdict: String, val sample: ByteArray? = null,
+                      val sampleName: String = "aura-tcp-rgb-candidate.hevc")
     private class Control(val socket: Socket, private val log: (String) -> Unit) : AutoCloseable {
         var usable = true
             private set
         private var tx = 0
-        fun call(command: AuraControlWire.Command): ByteArray {
+        fun call(command: AuraControlWire.Command, timeoutMs: Long = 2500): ByteArray {
             check(usable) { "Control connection is no longer synchronized" }
             val id = ++tx
             log("Control TX ${command.name} 0x${command.id.toString(16)} tx=$id")
             val body = try {
-                AuraControlWire.exchange(socket.getInputStream(), socket.getOutputStream(), command, id) { cmd, len ->
+                AuraControlWire.exchange(socket.getInputStream(), socket.getOutputStream(), command, id, timeoutMs) { cmd, len ->
                     log("Ignored unmatched/event 0x${cmd.toString(16)} length=$len")
                 }
             } catch (e: Exception) { usable = false; throw e }
@@ -68,6 +70,27 @@ internal class AuraRgbExperiment(
                     val data = config.text
                     log("RGB_CONFIG reply status=${config.status} textBytes=${data?.toByteArray(Charsets.UTF_8)?.size ?: 0} (content withheld)")
                     result = Result(if ((config.status == null || config.status == 0) && !data.isNullOrEmpty()) "CONFIG_REPLY_ONLY" else "CONFIG_UNAVAILABLE")
+                }
+                Mode.FACTORY_CALIBRATION -> {
+                    val reply = AuraControlWire.parse(session.call(AuraControlWire.Command.FACTORY_CALIBRATION, 8000))
+                    val data = reply.text
+                    if ((reply.status == null || reply.status == 0) && !data.isNullOrEmpty()) {
+                        log("Factory calibration bytes=${data.toByteArray(Charsets.UTF_8).size}; " +
+                            runCatching { calibrationSummary(data) }.getOrDefault("Structural summary unavailable"))
+                        result = Result("FACTORY_CALIBRATION_REPLY_ONLY")
+                    } else {
+                        log("Factory calibration status=${reply.status}; no JSON")
+                        result = Result("FACTORY_CALIBRATION_UNAVAILABLE")
+                    }
+                }
+                Mode.NATIVE_OBSERVE -> {
+                    val anchor = AuraControlWire.parse(session.call(AuraControlWire.Command.SPATIAL_ANCHOR_STATE))
+                    log("Spatial Anchor getter status=${anchor.status} number=${anchor.number ?: "absent"}; compare physical OSD")
+                    session.close()
+                    control = null
+                    requireLive()
+                    val observed = AuraNativeObservation(open, { live() }, log).run()
+                    result = Result(observed.verdict, observed.bundle, "aura-native-observation.zip")
                 }
                 Mode.RGB_TRIAL -> {
                     val v = open(AuraNetworkEvidence.RGB_PORT)

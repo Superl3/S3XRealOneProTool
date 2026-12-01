@@ -27,6 +27,10 @@ internal class AuraNetworkEvidence {
     private var used = 0
     private var command = 0
     private val types = mutableMapOf<Int, Int>()
+    private val messageIds = mutableMapOf<Int, Int>()
+    private val slamLengths = mutableMapOf<Int, Int>()
+    var slamMessages = 0
+        private set
     private val offsets = mutableMapOf<Int, Int>()
     private val retainedTypes = mutableSetOf<Int>()
     private var retainedMessages = 0
@@ -76,6 +80,11 @@ internal class AuraNetworkEvidence {
             at += n; used += n
             if (used == p.size) {
                 messages++
+                if (command in messageIds || messageIds.size < 24) messageIds[command] = (messageIds[command] ?: 0) + 1
+                if (command == 0x2748) {
+                    slamMessages++
+                    if (p.size in slamLengths || slamLengths.size < 16) slamLengths[p.size] = (slamLengths[p.size] ?: 0) + 1
+                }
                 if (command == 0x2785) {
                     rgbMessages++
                     inspect(p)
@@ -122,5 +131,7 @@ internal class AuraNetworkEvidence {
     fun sample(): ByteArray? = if (candidate && annex.size() > 0) annex.toByteArray() else null
 
     fun summary() = "bytes=$bytes messages=$messages rgbHeaders=$rgbMessages annexMessages=$annexMessages " +
-        "nalTypes=$nalTypes offsets=$offsets sampleBytes=$sampleSize parameterSets=$hasParameterSets irap=$hasIrap framingRejected=$framingRejected"
+        "messageIds=" + messageIds.entries.joinToString(",") { "0x"+it.key.toString(16)+":"+it.value } +
+        " slamHeaders=$slamMessages slamLengths=$slamLengths nalTypes=$nalTypes offsets=$offsets sampleBytes=$sampleSize " +
+        "parameterSets=$hasParameterSets irap=$hasIrap framingRejected=$framingRejected"
 }

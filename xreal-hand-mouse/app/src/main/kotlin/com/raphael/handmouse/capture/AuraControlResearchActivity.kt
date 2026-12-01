@@ -30,19 +30,20 @@ class AuraControlResearchActivity : AppCompatActivity() {
     @Volatile private var resumed = false
     @Volatile private var candidate: ByteArray? = null
     private var exportCopy: ByteArray? = null
+    private var candidateName = "aura-tcp-rgb-candidate.hevc"
     private var running = false
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) line("Camera permission granted. Tap RGB trial again to select a route and confirm.")
-        else line("Camera permission denied. No START sent.")
+        if (it) line("Camera permission granted. Tap the requested observation or trial again.")
+        else line("Camera permission denied. No camera experiment started.")
     }
-    private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("video/hevc")) { uri ->
+    private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val bytes = exportCopy
         exportCopy = null
         if (uri != null && bytes != null) Thread {
             val result = runCatching {
                 contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Cannot open output")
             }
-            runOnUiThread { if (!isDestroyed) line(if (result.isSuccess) "Exported local candidate; decode and check real scene." else "Export failed.") }
+            runOnUiThread { if (!isDestroyed) line(if (result.isSuccess) "Exported local evidence; inspect and verify real scene before claiming frames." else "Export failed.") }
         }.start()
     }
 
@@ -59,14 +60,15 @@ class AuraControlResearchActivity : AppCompatActivity() {
         body.addView(TextView(this).apply { textSize = 22f; text = "Aura TCP control research" })
         body.addView(TextView(this).apply {
             text = "Galaxy + Aura direct only. Firmware query is read-only; RGB state/config IDs are not validated on Aura. " +
-                "The separate RGB trial sends one 1S-derived camera START and a cleanup STOP. " +
+                "After two START rejections, prefer the native observation and factory calibration below. " +
+                "The older RGB trial is retained only for separately justified regression testing. " +
                 "Close other glasses clients, confirm camera is idle, and observe the camera indicator. No background capture or upload."
         })
         fun action(label: String, mode: AuraRgbExperiment.Mode) {
             body.addView(Button(this).apply {
                 text = label
                 setOnClickListener {
-                    if (mode == AuraRgbExperiment.Mode.RGB_TRIAL && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+                    if (needsCamera(mode) && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
                         permission.launch(Manifest.permission.CAMERA)
                     else choose(mode)
                 }
@@ -76,18 +78,20 @@ class AuraControlResearchActivity : AppCompatActivity() {
         action("1. Read software version", AuraRgbExperiment.Mode.VERSION)
         action("2a. Read RGB plugin state (experimental)", AuraRgbExperiment.Mode.RGB_STATE)
         action("2b. Read RGB config (experimental)", AuraRgbExperiment.Mode.RGB_CONFIG)
-        action("3. RGB START / capture / STOP (experimental)", AuraRgbExperiment.Mode.RGB_TRIAL)
+        action("3. Read factory camera inventory (after IMU is ready)", AuraRgbExperiment.Mode.FACTORY_CALIBRATION)
+        action("4. Observe current native OSD mode (no START)", AuraRgbExperiment.Mode.NATIVE_OBSERVE)
+        action("Legacy RGB START trial (already rejected on current Aura)", AuraRgbExperiment.Mode.RGB_TRIAL)
         stopButton = Button(this).apply {
             text = "Cancel / clean up"; isEnabled = false
             setOnClickListener { cancelled = true; isEnabled = false; line("Cancelling; waiting for bounded STOP cleanup.") }
         }
         body.addView(stopButton)
         exportButton = Button(this).apply {
-            text = "Export candidate HEVC (local file)"; isEnabled = false
+            text = "Export local candidate evidence"; isEnabled = false
             setOnClickListener {
                 val bytes = candidate ?: return@setOnClickListener
                 exportCopy = bytes
-                export.launch("aura-tcp-rgb-candidate.hevc")
+                export.launch(candidateName)
             }
         }
         body.addView(exportButton)
@@ -132,6 +136,22 @@ class AuraControlResearchActivity : AppCompatActivity() {
         d.deviceName == t.usbName && d.deviceId == t.usbId && t.route in routes()
     }.getOrDefault(false)
 
+    private fun needsCamera(mode: AuraRgbExperiment.Mode) =
+        mode == AuraRgbExperiment.Mode.RGB_TRIAL || mode == AuraRgbExperiment.Mode.NATIVE_OBSERVE
+
+    // Aggregate known camera device entries only. Never log raw unit-specific calibration.
+    private fun inventory(json: String): String {
+        val root = org.json.JSONObject(json)
+        fun count(key: String): String {
+            val section = root.optJSONObject(key) ?: return "not_present_or_unknown_shape"
+            val count = section.keys().asSequence().count {
+                it.matches(Regex("device_[0-9]+")) && section.optJSONObject(it) != null
+            }
+            return count.toString()
+        }
+        return "RGB_camera entries=${count("RGB_camera")} SLAM_camera entries=${count("SLAM_camera")}; calibration is not live availability"
+    }
+
     private fun choose(mode: AuraRgbExperiment.Mode) {
         if (running || !resumed) return
         if (busy.get()) { line("Previous experiment still cleaning up."); return }
@@ -149,6 +169,17 @@ class AuraControlResearchActivity : AppCompatActivity() {
                             "The test attempts one START, reads for at most 8 seconds / 12 MiB and attempts STOP even if the reply is lost. " +
                             "Do not continue if the glasses become unstable. If stop is uncertain, unplug Aura. Continue?")
                         .setNegativeButton("Cancel", null).setPositiveButton("Run once") { _, _ -> begin(mode, t) }.show()
+                } else if (mode == AuraRgbExperiment.Mode.FACTORY_CALIBRATION) {
+                    AlertDialog.Builder(this).setTitle("Read factory calibration once")
+                        .setMessage("Wait until the glasses and IMU are working normally. Pocket XR reports that an early large calibration read could stall tracking. " +
+                            "This reads only the known Aura factory calibration getter, not RGB_CONFIG. Only aggregate camera counts are logged. Stop if tracking changes.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Read once") { _, _ -> begin(mode, t) }.show()
+                } else if (mode == AuraRgbExperiment.Mode.NATIVE_OBSERVE) {
+                    AlertDialog.Builder(this).setTitle("Observe current glasses OSD mode")
+                        .setMessage("Set Spatial Anchor on or off using the glasses' own OSD before this test. Use a nonprivate scene. " +
+                            "The app reads the current setting and observes both video ports for up to 8 seconds. No START, STOP or mode changes are sent. " +
+                            "Observe the physical camera indicator and verify DeX/IMU still work.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Observe once") { _, _ -> begin(mode, t) }.show()
                 } else if (mode != AuraRgbExperiment.Mode.VERSION) {
                     AlertDialog.Builder(this).setTitle("Cross-model read-only query")
                         .setMessage("First reads software version, then one selected camera getter. Aura support is unverified. " +
@@ -160,7 +191,7 @@ class AuraControlResearchActivity : AppCompatActivity() {
 
     private fun begin(mode: AuraRgbExperiment.Mode, target: Target) {
         if (running || !resumed || !sameTarget(target)) { line("Route/device changed; select again."); return }
-        if (mode == AuraRgbExperiment.Mode.RGB_TRIAL && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+        if (needsCamera(mode) && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             line("Camera permission missing; no START sent."); return
         }
         if (!busy.compareAndSet(false, true)) { line("Another experiment is still active."); return }
@@ -195,8 +226,9 @@ class AuraControlResearchActivity : AppCompatActivity() {
                     },
                     sameTarget = { sameTarget(target) },
                     continueReading = { !cancelled && resumed &&
-                        (mode != AuraRgbExperiment.Mode.RGB_TRIAL || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) },
+                        (!needsCamera(mode) || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) },
                     log = ::report,
+                    calibrationSummary = ::inventory,
                 ).run(mode)
                 report("Verdict=${result.verdict}; actual decoded camera scene remains unverified.")
             } catch (e: Exception) {
@@ -208,6 +240,7 @@ class AuraControlResearchActivity : AppCompatActivity() {
                     if (!isDestroyed) {
                         running = false
                         candidate = if (!cancelled && resumed) sample else null
+                        candidateName = result?.sampleName ?: "aura-tcp-rgb-candidate.hevc"
                         actions.forEach { it.isEnabled = true }
                         stopButton.isEnabled = false
                         exportButton.isEnabled = candidate != null
