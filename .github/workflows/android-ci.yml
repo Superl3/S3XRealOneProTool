@@ -30,11 +30,31 @@ jobs:
           java-version: '17'
           cache: gradle
       - name: Ensure Android SDK 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        id: sdk
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [[ -f "$sdk/platforms/android-35/android.jar" && -f "$sdk/build-tools/35.0.0/aapt2" ]]; then
+            echo "Using preinstalled SDK 35 and build-tools 35.0.0"
+          else
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$manager" ]]; then
+              manager="$(command -v sdkmanager || true)"
+            fi
+            if [[ -z "$manager" || ! -x "$manager" ]]; then
+              manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)"
+            fi
+            test -x "$manager"
+            (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -f "$sdk/build-tools/35.0.0/aapt2"
       - name: Unit tests
         run: bash ./gradlew --no-daemon --stacktrace testDebugUnitTest
       - name: Assemble debug APK
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         run: bash ./gradlew --no-daemon --stacktrace assembleDebug
       - name: Record revision and APK checksum
         if: ${{ !cancelled() }}
