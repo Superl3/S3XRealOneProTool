@@ -141,6 +141,21 @@ internal object DexTasks {
         return Bounds(l, t, l + w, t + h)
     }
 
+    /** Recognize legacy fullscreen as well as taskbar-preserving work-area maximize. */
+    fun isMaximized(current: Bounds, full: Bounds, work: Bounds?) =
+        near(current,full) || (work != null && near(current,work))
+
+    fun toggleWorkBounds(current: Bounds, full: Bounds, work: Bounds?, restore: Bounds?): Bounds {
+        val target = work ?: full
+        if (!isMaximized(current,full,work)) return target
+        if (restore != null && !isMaximized(restore,full,work)) return restore
+        val w = target.width * 2 / 3
+        val h = target.height * 2 / 3
+        val l = target.left + (target.width-w)/2
+        val t = target.top + (target.height-h)/2
+        return Bounds(l,t,l+w,t+h)
+    }
+
     fun resizeCommand(taskId: Int, b: Bounds) =
         arrayOf("/system/bin/sh", "-c", "am task resize $taskId ${b.left} ${b.top} ${b.right} ${b.bottom}")
 

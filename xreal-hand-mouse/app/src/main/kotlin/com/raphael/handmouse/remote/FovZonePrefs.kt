@@ -5,6 +5,19 @@ import android.content.Context
 internal object FovZonePrefs {
     private fun prefs(c: Context) = c.getSharedPreferences("dex_fov_zones", Context.MODE_PRIVATE)
     fun configured(c: Context) = prefs(c).getBoolean("configured", false)
+    fun minimum(c: Context, densityDpi: Int): FovZones.Minimum {
+        val base = FovZones.Minimum.forDensity(densityDpi)
+        val p = prefs(c)
+        return FovZones.Minimum(maxOf(base.width,p.getInt("min_width_$densityDpi",base.width)),
+            maxOf(base.height,p.getInt("min_height_$densityDpi",base.height)))
+    }
+    fun learn(c: Context, densityDpi: Int, value: FovZones.Minimum): FovZones.Minimum {
+        val old = minimum(c,densityDpi)
+        val next = FovZones.Minimum(maxOf(old.width,value.width),maxOf(old.height,value.height))
+        prefs(c).edit().putInt("min_width_$densityDpi",next.width)
+            .putInt("min_height_$densityDpi",next.height).apply()
+        return next
+    }
     fun read(c: Context): FovZones.Config {
         val p = prefs(c)
         return FovZones.Config(

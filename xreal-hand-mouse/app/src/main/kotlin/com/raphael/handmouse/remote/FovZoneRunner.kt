@@ -8,6 +8,7 @@ internal class FovZoneRunner(
     private val displayId: Int,
     private val work: DexTasks.Bounds,
     private val config: FovZones.Config,
+    private val minimum: FovZones.Minimum,
     private val session: FovZoneSession,
     private val ownPackage: String,
     private val command: (Array<String>, (Int,String)->Unit)->Unit,
@@ -16,12 +17,15 @@ internal class FovZoneRunner(
     private val later: (Long,()->Unit)->Unit,
     private val log: (String)->Unit,
     private val complete: (String,Set<Int>)->Unit,
+    private val onTaskCount: (Int)->Unit = {},
+    private val onLearn: (FovZones.Minimum)->Unit = {},
 ) {
     private val changed = linkedSetOf<Int>()
     private var finished = false
     private var pending = 0
     private var captionMissing = false
     private var missingOriginals = 0
+    private var focusUnavailable = false
 
     private fun finish(status: String) {
         if (finished) return
@@ -62,7 +66,7 @@ internal class FovZoneRunner(
             '/' in it.component && pkg != ownPackage && pkg != "com.android.systemui" && !DexTasks.isLauncher(it.component)
     }
     fun run(restore: Boolean) {
-        log("Begin restore=$restore display=$displayId work=$work config=$config")
+        log("Begin restore=$restore display=$displayId work=$work config=$config minimum=$minimum")
         read { snap ->
             if (restore) {
                 val items = session.entries().mapNotNull { original ->
@@ -74,8 +78,11 @@ internal class FovZoneRunner(
                 return@read
             }
             val tasks = apps(snap)
+            onTaskCount(tasks.size)
             if (tasks.isEmpty()) { finish("NO_APP_WINDOWS"); return@read }
-            if (tasks.size > config.capacity) { finish("TOO_MANY_WINDOWS (${tasks.size}/${config.capacity})"); return@read }
+            val layout = FovZones.layout(work,config,tasks.size,minimum)
+            log("Preflight requested=${tasks.size} capacity=${layout.capacity} minimum=$minimum")
+            if (!layout.feasible) { finish(layout.failure()); return@read }
             if (layers(tasks).size != tasks.size) { finish("AMBIGUOUS_WINDOW_LIST"); return@read }
             session.retainTasks(tasks)
             if (config.overlapPx == 0) prepare(tasks, emptyList())
@@ -87,7 +94,7 @@ internal class FovZoneRunner(
     }
     private fun prepare(tasks: List<DexTasks.Task>, frames: List<SystemCursorQuery.Frame>) {
         val plan = try {
-            FovZones.plan(work,config,tasks) { t ->
+            FovZones.plan(work,config,tasks,minimum) { t ->
                 val b = t.bounds
                 val matches = frames.filter { f ->
                     val h = f.bottom-f.top
@@ -134,8 +141,15 @@ internal class FovZoneRunner(
                             // Android min-size clamping can intrude into reserved FOV. Roll back this
                             // task only when identity is still known, and stop the batch.
                             if (actual == null) finish("PARTIAL_RESIZE · 복원 필요")
-                            else restoreOne(actual,current.bounds) { ok ->
-                                finish(if (ok) "MIN_SIZE_OR_CLAMP · 해당 창 원복, 나머지는 복원 가능" else "PARTIAL_RESIZE · 복원 필요")
+                            else {
+                                val learned = minimum.learnedFrom(p.bounds,actual.bounds,current.bounds,work)
+                                if (learned != minimum) {
+                                    log("MIN_SIZE_LEARNED old=$minimum new=$learned")
+                                    onLearn(learned)
+                                }
+                                restoreOne(actual,current.bounds) { ok ->
+                                    finish(if (ok) "MIN_SIZE_OR_CLAMP · 해당 창 원복, 나머지는 복원 가능 · minimum=$learned" else "PARTIAL_RESIZE · 복원 필요")
+                                }
                             }
                         } else resizeNext(plan,index+1)
                     }
@@ -150,7 +164,7 @@ internal class FovZoneRunner(
         read { report ->
             if (same(report,p.task)?.bounds != p.bounds) { finish("GEOMETRY_CHANGED · 복원 필요"); return@read }
             call(DexTasks.focusCommand(p.task.id)) { code, _ ->
-                if (code != 0) { finish("Z_ORDER_UNAVAILABLE · 배치됨, 겹침 확인 필요"); return@call }
+                if (code != 0) { focusUnavailable = true; verifyFinal(plan); return@call }
                 later(150) { focusNext(plan,order,index+1) }
             }
         }
@@ -164,6 +178,7 @@ internal class FovZoneRunner(
             val actual = plan.map { same(report,it.task)!! }
             val ok = FovZones.orderVerified(plan,layers(actual))
             finish(when {
+                focusUnavailable -> "BOUNDS_VERIFIED · Z_ORDER_UNAVAILABLE"
                 !ok -> "BOUNDS_VERIFIED · Z_ORDER_UNVERIFIED"
                 captionMissing -> "BOUNDS_VERIFIED · 일부 상단바 미확인"
                 else -> "BOUNDS_VERIFIED · 시야/상단바 육안 확인"
