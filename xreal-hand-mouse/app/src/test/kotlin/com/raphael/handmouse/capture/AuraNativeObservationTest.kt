@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.zip.ZipInputStream
 import org.junit.Assert.*
@@ -29,9 +30,28 @@ class AuraNativeObservationTest {
     }
 
     @Test fun noBytesAndPartialConnectionRemainSeparate() {
-        assertEquals("NATIVE_NO_DATA", run(byteArrayOf(), byteArrayOf()).verdict)
+        // A peer that closes immediately did not provide a full observation window.
+        assertEquals("NATIVE_PARTIAL_NO_DATA", run(byteArrayOf(), byteArrayOf()).verdict)
         assertEquals("NATIVE_PARTIAL_NO_DATA", run(byteArrayOf(), byteArrayOf(), true).verdict)
     }
+    @Test fun quietSocketsRemainOpenForObservation() {
+        val r = AuraNativeObservation(open = {
+            object : Socket() {
+                override fun getInputStream(): InputStream = object : InputStream() {
+                    override fun read(): Int {
+                        Thread.sleep(15)
+                        throw SocketTimeoutException("quiet")
+                    }
+                    override fun read(b: ByteArray, off: Int, len: Int): Int = read()
+                }
+                override fun getOutputStream(): OutputStream = error("Must not write")
+                override fun close() = Unit
+            }
+        }, live = { true }, log = {}, observationMs = 50).run()
+        assertEquals("NATIVE_NO_DATA", r.verdict)
+        assertNull(r.bundle)
+    }
+
     @Test fun slamFramingOnlyAndExplicitRawBundle() {
         val data = frame(0x2748, ByteArray(8)) + frame(0x2748, ByteArray(8))
         val r = run(byteArrayOf(), data)

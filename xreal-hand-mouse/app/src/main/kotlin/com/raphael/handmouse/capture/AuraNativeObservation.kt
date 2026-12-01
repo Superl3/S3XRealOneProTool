@@ -21,6 +21,7 @@ internal class AuraNativeObservation(
         val evidence = AuraNetworkEvidence()
         val prefix = ByteArrayOutputStream()
         var ended = false
+        var eof = false
         var firstMs: Long? = null
         var readFailed = false
     }
@@ -33,8 +34,9 @@ internal class AuraNativeObservation(
                 if (!live()) break
                 var socket: Socket? = null
                 try {
-                    socket = open(number)
-                    ports += Port(number, socket)
+                    val opened = open(number)
+                    socket = opened
+                    ports += Port(number, opened)
                     log("Native observe connected $number; no application payload sent")
                 } catch (e: Exception) {
                     runCatching { socket?.close() }
@@ -44,32 +46,20 @@ internal class AuraNativeObservation(
             if (!live()) return Result("NATIVE_CANCELLED", null)
             if (ports.isEmpty()) return Result("NATIVE_NO_LINK", null)
             val started = System.nanoTime()
-            val buffer = ByteArray(32 * 1024)
-            while (live() && (System.nanoTime() - started) / 1_000_000 < observationMs &&
-                ports.any { !it.ended }) {
-                for (p in ports) {
-                    if (!live() || (System.nanoTime() - started) / 1_000_000 >= observationMs) break
-                    if (p.ended) continue
-                    val remain = (AuraNetworkEvidence.MAX_SAMPLE - p.evidence.bytes).toInt()
-                    if (remain <= 0) { p.ended = true; continue }
-                    val count = try { p.input.read(buffer, 0, minOf(buffer.size, remain)) }
-                    catch (_: SocketTimeoutException) { continue }
-                    catch (e: Exception) {
-                        p.readFailed = true
-                        p.ended = true
-                        log("Native observe ${p.number} read failed: ${e.javaClass.simpleName}")
-                        continue
-                    }
-                    if (count < 0) { p.ended = true; continue }
-                    if (count == 0) continue
-                    if (p.firstMs == null) p.firstMs = (System.nanoTime() - started) / 1_000_000
-                    p.evidence.feed(buffer, count)
-                    val prefixCount = minOf(count, RAW_PREFIX - p.prefix.size())
-                    if (prefixCount > 0) p.prefix.write(buffer, 0, prefixCount)
-                }
+            // Each stream has its own blocking reader (open() supplies a 250 ms SO_TIMEOUT).
+            // Silence on SLAM must not throttle a busy RGB socket, or vice versa.
+            val readers = ports.map { p ->
+                Thread({ sample(p, started) }, "AuraNative-${p.number}").apply { start() }
+            }
+            try {
+                readers.forEach { it.join() }
+            } catch (e: InterruptedException) {
+                ports.forEach { runCatching { it.socket.close() } }
+                Thread.currentThread().interrupt()
+                return Result("NATIVE_CANCELLED", null)
             }
             ports.forEach {
-                log("Native observe ${it.number}: firstBytesMs=${it.firstMs} readFailed=${it.readFailed} " +
+                log("Native observe ${it.number}: firstBytesMs=${it.firstMs} eof=${it.eof} readFailed=${it.readFailed} " +
                     it.evidence.summary())
             }
             if (!live()) return Result("NATIVE_CANCELLED", null)
@@ -79,7 +69,7 @@ internal class AuraNativeObservation(
                 rgb?.candidate == true -> "NATIVE_HEVC_CANDIDATE_ONLY"
                 (slam?.slamMessages ?: 0) >= 2 -> "NATIVE_SLAM_FRAMING_CANDIDATE"
                 ports.any { it.evidence.bytes > 0 } -> "NATIVE_DATA_ONLY"
-                ports.size < 2 || ports.any { it.readFailed } -> "NATIVE_PARTIAL_NO_DATA"
+                ports.size < 2 || ports.any { it.readFailed || it.eof } -> "NATIVE_PARTIAL_NO_DATA"
                 else -> "NATIVE_NO_DATA"
             }
             if (ports.none { it.prefix.size() > 0 }) return Result(verdict, null)
@@ -98,6 +88,29 @@ internal class AuraNativeObservation(
             return Result(verdict, output.toByteArray())
         } finally {
             ports.forEach { runCatching { it.socket.close() } }
+        }
+    }
+
+    private fun sample(p: Port, started: Long) {
+        val buffer = ByteArray(32 * 1024)
+        try {
+            while (live() && !p.ended && (System.nanoTime() - started) / 1_000_000 < observationMs) {
+                val remain = (AuraNetworkEvidence.MAX_SAMPLE - p.evidence.bytes).toInt()
+                if (remain <= 0) break
+                val count = try { p.input.read(buffer, 0, minOf(buffer.size, remain)) }
+                catch (_: SocketTimeoutException) { continue }
+                if (count < 0) { p.eof = true; break }
+                if (count == 0) continue
+                if (p.firstMs == null) p.firstMs = (System.nanoTime() - started) / 1_000_000
+                p.evidence.feed(buffer, count)
+                val prefixCount = minOf(count, RAW_PREFIX - p.prefix.size())
+                if (prefixCount > 0) p.prefix.write(buffer, 0, prefixCount)
+            }
+        } catch (e: Exception) {
+            p.readFailed = true
+            log("Native observe ${p.number} read failed: ${e.javaClass.simpleName}")
+        } finally {
+            p.ended = true
         }
     }
 
