@@ -130,6 +130,10 @@ class SettingsActivity : AppCompatActivity() {
                     true
                 }
             }
+            findPreference<Preference>("aura_network_camera")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), com.raphael.handmouse.capture.AuraNetworkCameraActivity::class.java))
+                true
+            }
             findPreference<Preference>("outdoor_fx")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), com.raphael.handmouse.fx.OutdoorFxActivity::class.java))
                 true

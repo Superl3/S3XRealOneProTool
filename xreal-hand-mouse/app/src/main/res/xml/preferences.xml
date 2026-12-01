@@ -256,6 +256,7 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
+        <Preference android:key="aura_network_camera" android:title="Aura direct camera research" android:summary="Probe USB Ethernet video candidates (read-only; no activation)" />
         <Preference android:key="outdoor_fx"
             android:title="Outdoor Vision FX (Alpha)"
             android:summary="DeX Black Lift / GPU shader mirror" />

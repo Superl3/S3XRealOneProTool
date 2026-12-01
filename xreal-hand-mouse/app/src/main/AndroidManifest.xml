@@ -145,6 +145,8 @@
         <activity android:name=".remote.RemoteAppPickerActivity" android:exported="false"/>
 
         <activity android:name=".AuraCameraActivity" android:exported="false"/>
+        <activity android:name=".capture.AuraNetworkCameraActivity" android:exported="false"/>
+        <activity android:name=".capture.AuraControlResearchActivity" android:exported="false"/>
 
         <activity android:name=".TilePreferencesActivity"
                   android:exported="true"
