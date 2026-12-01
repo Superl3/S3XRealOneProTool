@@ -94,7 +94,7 @@ class RemoteWindowActions(
     }
 
     internal fun performAtRef(display: DisplayBounds, ref: TargetRef, close: Boolean, restoreOnly: Boolean,
-                              decor: List<SystemCursorQuery.Frame>?): Boolean {
+                              decor: List<SystemCursorQuery.Frame>?, work: DexTasks.Bounds? = null): Boolean {
         val list = windows(display.displayId)
         val selected = applicationWindows(list).firstOrNull { it.id == ref.id } ?: return false
         val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
@@ -105,9 +105,18 @@ class RemoteWindowActions(
         }
         val hints = if (restoreOnly) RESTORE_HINTS else MAX_HINTS + RESTORE_HINTS
         if (clickCaptionAction(selected, list, hints, if (restoreOnly) listOf("restore") else listOf("maximize", "restore"), strict = true)) return true
-        if (restoreOnly && !DexTasks.fillsDisplay(boundsOf(selected).let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) },
-                display.width, display.height)) return false
-        return tapCaptionButton(display, selected, CaptionButton.MAXIMIZE, decor, strict = true)
+        val b = boundsOf(selected)
+        val bounds = DexTasks.Bounds(b.left,b.top,b.right,b.bottom)
+        val full = DexTasks.Bounds(0,0,display.width,display.height)
+        val maximized = DexTasks.isMaximized(bounds,full,work)
+        // Accessibility may omit the caption in bounds; a near-full work-area window is
+        // also ambiguous without actual decoration evidence.
+        val area = work ?: full
+        val nearFull = bounds.width >= area.width-8 &&
+            bounds.height >= area.height-(captionHeightPx(display.displayId)*2).toInt()
+        if (restoreOnly && !maximized && !nearFull) return false
+        return tapCaptionButton(display, selected, CaptionButton.MAXIMIZE, decor, strict = true,
+            requireFrame = maximized || nearFull || restoreOnly)
     }
 
     /** Screen bounds of the window under ([x], [y]) on [display]; see the class doc for the rule. */
@@ -235,6 +244,7 @@ class RemoteWindowActions(
         button: CaptionButton,
         decorFrames: List<SystemCursorQuery.Frame>?,
         strict: Boolean = false,
+        requireFrame: Boolean = false,
     ): Boolean {
         val bounds = boundsOf(window)
         val h = captionHeightPx(display.displayId)
@@ -256,7 +266,7 @@ class RemoteWindowActions(
                 kotlin.math.abs(it.right - bounds.right) <= h &&
                 kotlin.math.abs(it.top - bounds.top) <= h * 2 && it.right - it.left >= h * 5
         }.minByOrNull { kotlin.math.abs(it.right - bounds.right) + kotlin.math.abs(it.top - bounds.top) }
-        if (strict && frame == null && bounds.width() >= display.width - 8 && bounds.height() >= display.height - 8) {
+        if (frame == null && (requireFrame || (strict && bounds.width() >= display.width - 8 && bounds.height() >= display.height - 8))) {
             Log.w(TAG, "strict caption tap $button skipped: no matching narrow decoration frame")
             return false
         }

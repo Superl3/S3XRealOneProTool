@@ -284,6 +284,13 @@ class RemoteShellBridge(
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
 
+    /** Shizuku 13 may not deliver a new binder to a process already running when its server
+     * starts. Do not claim that permission denial and a missing binder are the same. */
+    internal fun permissionHint(): String =
+        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false))
+            "Shizuku 연결 없음. 서버를 시작한 뒤에도 연결되지 않으면 Eye Tools 앱/접근성 서비스 프로세스를 재시작하세요."
+        else "Shizuku 권한 필요. Shizuku에서 Eye Tools 허용 상태를 확인하세요."
+
     fun destroy() {
         if (destroyed) return
         destroyed = true

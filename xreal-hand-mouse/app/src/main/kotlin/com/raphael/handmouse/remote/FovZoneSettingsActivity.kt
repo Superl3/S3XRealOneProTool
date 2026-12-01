@@ -21,6 +21,24 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private lateinit var manual: CheckBox
     private lateinit var preview: View
     private lateinit var status: TextView
+    private lateinit var estimate: TextView
+    private lateinit var previewCount: Spinner
+    private lateinit var applyButton: Button
+    private lateinit var restoreButton: Button
+    private lateinit var saveButton: Button
+    private var lastCount: Int? = null
+    private val stateListener: (FovZoneUiState.State)->Unit = { state ->
+        if (::status.isInitialized) {
+            status.text = state.message
+            applyButton.isEnabled = !state.busy
+            restoreButton.isEnabled = !state.busy
+            saveButton.isEnabled = !state.busy
+            val count = state.taskCount
+            if (count != null && count != lastCount && count in 1..8) previewCount.setSelection(count-1)
+            lastCount = count
+            refreshPreview()
+        }
+    }
     private val labels = listOf("가운데 비우기", "상단 + 가운데 비우기", "상단 + 가운데 + 하단 비우기")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +53,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         body.addView(TextView(this).apply {
             text = "실제 DeX 창 배치 · 창 선택 후 최대화 버튼 길게 눌러 재정렬. 리센터 길게: 설정. " +
                 "배경은 DeX에서 직접 검은색으로 설정하고 Black Lift/디밍은 필요에 따라 끄세요. " +
-                "현재 보이는 앱 창을 작업 ID 순서로 좌/우에 배치하며, 중앙 허용 셀은 7~8번째 창에 사용합니다."
+                "가로형 창 우선. 좌우는 중앙 높이와 독립적으로 균등 분할하며, 최소 크기에 맞지 않으면 실행하지 않습니다."
         })
         mode = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item, labels)
@@ -81,16 +99,29 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             isChecked = v.manualOverlap
         }
         body.addView(manual)
+        body.addView(TextView(this).apply { text = "미리보기 창 수 (실제 적용은 현재 DeX 창 수 기준)" })
+        previewCount = Spinner(this).apply {
+            adapter = ArrayAdapter(this@FovZoneSettingsActivity,android.R.layout.simple_spinner_dropdown_item,
+                (1..8).map { "$it 창" })
+            setSelection(3)
+        }
+        body.addView(previewCount)
         preview = object : View(this) {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(canvas: Canvas) {
                 val cfg = config() ?: return
                 canvas.drawColor(Color.BLACK)
-                val work = DexTasks.Bounds(0,0,1920,1080)
+                val state = FovZoneUiState.value
+                val work = state.work ?: DexTasks.Bounds(0,0,1920,1024)
+                val layout = FovZones.layout(work,cfg,previewCount.selectedItemPosition+1,state.minimum)
                 val clear = FovZones.clearArea(work,cfg)
-                val sx = this.width.toFloat()/1920
-                val sy = this.height.toFloat()/1080
-                for (slot in FovZones.slots(work,cfg,cfg.capacity)) {
+                val scale = minOf(this.width.toFloat()/work.width,this.height.toFloat()/work.height)
+                canvas.save()
+                canvas.translate((this.width-work.width*scale)/2,(this.height-work.height*scale)/2)
+                canvas.translate(-work.left*scale,-work.top*scale)
+                val sx = scale
+                val sy = scale
+                for (slot in layout.slots) {
                     val b = slot.content
                     p.color = Color.rgb(42,76,105)
                     canvas.drawRect(b.left*sx+2,b.top*sy+2,b.right*sx-2,b.bottom*sy-2,p)
@@ -102,42 +133,57 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 p.color = Color.rgb(105,204,164); p.style = Paint.Style.STROKE; p.strokeWidth = 2f
                 canvas.drawRect(clear.left*sx+1,clear.top*sy+1,clear.right*sx-1,clear.bottom*sy-1,p)
                 p.style = Paint.Style.FILL
+                canvas.restore()
             }
         }
         body.addView(preview,LinearLayout.LayoutParams(-1,(190*resources.displayMetrics.density).toInt()))
-        status = TextView(this).apply { text = "미리보기는 1920×1080 / 최대 창 수 기준. 실제 작업 영역과 최소 크기는 실행 시 검사." }
+        estimate = TextView(this)
+        body.addView(estimate)
+        status = TextView(this)
         body.addView(status)
-        mode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+        val selectionListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { refreshPreview() }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
-        body.addView(Button(this).apply {
+        mode.onItemSelectedListener = selectionListener
+        previewCount.onItemSelectedListener = selectionListener
+        applyButton = Button(this).apply {
             text = "저장 및 재정렬"
             setOnClickListener {
                 val cfg = config()
                 if (cfg == null) { status.text = "숫자 범위를 확인하세요."; return@setOnClickListener }
                 FovZonePrefs.save(this@FovZoneSettingsActivity,cfg)
-                val started = HandMouseAccessibilityService.instance?.requestFovZones(false) == true
-                if (started) finish() else status.text = "저장됨. Aura/DeX/접근성/Shizuku 확인 후 최대화 버튼을 길게 누르세요."
+                val service = HandMouseAccessibilityService.instance
+                if (service == null) FovZoneUiState.update { it.copy(message="적용 실패: 접근성 서비스 필요",busy=false) }
+                else service.requestFovZones(false)
             }
-        })
-        body.addView(Button(this).apply {
+        }
+        body.addView(applyButton)
+        restoreButton = Button(this).apply {
             text = "현재 연결에서 원래 창 위치 복원"
             setOnClickListener {
-                if (HandMouseAccessibilityService.instance?.requestFovZones(true) == true) finish()
-                else status.text = "활성 DeX 연결 및 권한이 필요합니다."
+                val service = HandMouseAccessibilityService.instance
+                if (service == null) FovZoneUiState.update { it.copy(message="복원 실패: 접근성 서비스 필요",busy=false) }
+                else service.requestFovZones(true)
             }
-        })
-        body.addView(Button(this).apply {
+        }
+        body.addView(restoreButton)
+        saveButton = Button(this).apply {
             text = "저장만 하고 닫기"
             setOnClickListener {
                 val cfg = config()
                 if (cfg == null) status.text = "숫자 범위를 확인하세요."
                 else { FovZonePrefs.save(this@FovZoneSettingsActivity,cfg); finish() }
             }
-        })
+        }
+        body.addView(saveButton)
         setContentView(ScrollView(this).apply { addView(body) })
+        refreshPreview()
     }
+
+    override fun onStart() { super.onStart(); FovZoneUiState.observe(stateListener) }
+    override fun onStop() { FovZoneUiState.remove(stateListener); super.onStop() }
+
     private fun config(): FovZones.Config? {
         if (!::width.isInitialized || !::height.isInitialized || !::overlap.isInitialized || !::manual.isInitialized) return null
         return FovZones.Config(
@@ -147,5 +193,21 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             overlap.text.toString().toIntOrNull() ?: return null,manual.isChecked,
         ).takeIf { it.valid() }
     }
-    private fun refreshPreview() { if (::preview.isInitialized) preview.invalidate() }
+    private fun refreshPreview() {
+        if (!::preview.isInitialized || !::estimate.isInitialized || !::previewCount.isInitialized) return
+        preview.invalidate()
+        val cfg = config() ?: run { estimate.text = "숫자 범위를 확인하세요."; return }
+        val state = FovZoneUiState.value
+        val work = state.work ?: DexTasks.Bounds(0,0,1920,1024)
+        val layout = FovZones.layout(work,cfg,previewCount.selectedItemPosition+1,state.minimum)
+        val lines = layout.slots.map { s ->
+            val b = s.content
+            val ratio = String.format(java.util.Locale.US,"%.2f",s.ratio)
+            "${s.cell}: ${b.width}×${b.height}px · $ratio:1" + if (s.landscape) " 가로형" else " 세로형"
+        }
+        val actualCount = state.taskCount?.let { " · 마지막 조회 $it 창" }.orEmpty()
+        val base = "${if (state.work == null) "참고" else "DeX"} ${work.width}×${work.height}px · 최소 계획 ${state.minimum.width}×${state.minimum.height}px\n" +
+            "가능 창 수 ${layout.capacity}$actualCount (폭 하한은 보수적 기준)\n"
+        estimate.text = base + if (layout.feasible) lines.joinToString("\n") else layout.failure()
+    }
 }
