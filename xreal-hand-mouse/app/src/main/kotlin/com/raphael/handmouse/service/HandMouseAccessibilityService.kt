@@ -154,6 +154,10 @@ class HandMouseAccessibilityService : AccessibilityService() {
         // Whoever changed them (settings screen, notification, Remote panel, a tile), the two
         // toggle tiles show the new state.
         if (key == KEY_DIM_AUTO) DimTileService.refresh(this)
+        if (key?.startsWith("fx_") == true) {
+            refreshDisplayFx()
+            com.raphael.handmouse.fx.OutdoorFxTile.refresh(this)
+        }
         if (key == KEY_TRACKING_ENABLED) HandGestureTileService.refresh(this)
         when {
             key == null -> {}
@@ -170,11 +174,22 @@ class HandMouseAccessibilityService : AccessibilityService() {
         val d = autoDimmer ?: return
         d.maxDim = prefs.dimMaxPct / 100f
         d.startLux = prefs.dimStartLux.toFloat()
-        if (prefs.dimAuto && ::displayMonitor.isInitialized && displayMonitor.currentDexDisplay != null) {
+        val hasAura = ::displayMonitor.isInitialized && displayMonitor.currentDexDisplay != null &&
+            com.raphael.handmouse.fx.FxPrefs.auraConnected(this)
+        val fx = com.raphael.handmouse.fx.FxPrefs(this)
+        val shader = com.raphael.handmouse.fx.FxProjectionService.active
+        val lift = hasAura && fx.directLift && !shader
+        if (prefs.dimAuto && ::displayMonitor.isInitialized && displayMonitor.currentDexDisplay != null && !lift && !shader) {
             d.start()
         } else {
             d.stop()
         }
+        overlay.setOutdoorLift(if (lift) fx.settings.lift else 0f)
+    }
+
+    /** Projection is session-scoped, not a persistent setting. Main thread only. */
+    fun refreshDisplayFx() {
+        if (::prefs.isInitialized && ::overlay.isInitialized) applyDimSettings()
     }
 
     /** Assigned hardware buttons (key codes), cached — onKeyEvent runs for every key press. */
@@ -436,7 +451,11 @@ class HandMouseAccessibilityService : AccessibilityService() {
         // mudança (mais seguro recriar do que arriscar deixar a janela desatualizada quando não
         // dá pra confirmar "nada mudou").
         val selection = bounds?.let { DisplaySelection(display.displayId, it.width(), it.height()) }
-        if (selection != null && !hasDisplaySelectionChanged(lastSelection, selection)) return
+        if (selection != null && !hasDisplaySelectionChanged(lastSelection, selection)) {
+            // Aura USB may finish enumerating after the external display appears.
+            if (com.raphael.handmouse.fx.FxPrefs(this).directLift) applyDimSettings()
+            return
+        }
 
         lastSelection = selection
         cursorPipeline.updateBounds(bounds?.let { DisplayBounds(it.width(), it.height(), display.displayId) })

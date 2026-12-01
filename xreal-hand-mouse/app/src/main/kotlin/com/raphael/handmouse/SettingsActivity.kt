@@ -134,6 +134,10 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(Intent(requireContext(), com.raphael.handmouse.capture.AuraNetworkCameraActivity::class.java))
                 true
             }
+            findPreference<Preference>("outdoor_fx")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), com.raphael.handmouse.fx.OutdoorFxActivity::class.java))
+                true
+            }
             findPreference<Preference>("remote_overlay_permission")?.setOnPreferenceClickListener {
                 val ctx = requireContext()
                 val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
@@ -187,6 +191,7 @@ class SettingsActivity : AppCompatActivity() {
             val tiles = listOf(
                 Triple(com.raphael.handmouse.service.RecordTileService::class.java, R.string.tile_record, android.R.drawable.presence_video_online),
                 Triple(com.raphael.handmouse.service.PhotoTileService::class.java, R.string.tile_photo, android.R.drawable.ic_menu_camera),
+                Triple(com.raphael.handmouse.fx.OutdoorFxTile::class.java, R.string.tile_outdoor_fx, android.R.drawable.ic_menu_view),
             )
             fun ask(i: Int) {
                 val (cls, label, icon) = tiles.getOrNull(i) ?: return
