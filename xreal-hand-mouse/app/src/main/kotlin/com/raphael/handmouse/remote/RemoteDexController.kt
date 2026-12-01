@@ -181,6 +181,7 @@ class RemoteDexController(
     private var windowMutationEpoch = 0
     private val fovSession = FovZoneSession()
     private var fovDisplay: DisplaySelection? = null
+    private var fovGeometry: Pair<DexTasks.Bounds,Int>? = null
 
     /** Acts for the waiting window button without the shell's reading; dropped with the shell. */
     private var windowActionTimeout: Runnable? = null
@@ -220,6 +221,7 @@ class RemoteDexController(
         if (selection != fovDisplay) {
             fovSession.clear()
             restoreBounds.clear()
+            fovGeometry = null
             fovDisplay = selection
             windowMutationEpoch++
             windowMutationBusy = false
@@ -278,6 +280,7 @@ class RemoteDexController(
         restoreBounds.clear()
         fovSession.clear()
         fovDisplay = null
+        fovGeometry = null
         FovZoneUiState.update { FovZoneUiState.State(message = "CANCELLED · DeX 연결 종료") }
         windowActionTimeout?.let(mainHandler::removeCallbacks)
         windowActionTimeout = null
@@ -916,13 +919,19 @@ class RemoteDexController(
         val density = fovDensity(s) ?: return rejectFov("FOV: DeX density 확인 불가")
         val minimum = FovZonePrefs.minimum(service,density)
         val selection = selectionProvider() ?: return rejectFov("FOV: 외부 화면 변경")
-        if (fovDisplay != selection) { fovSession.clear(); fovDisplay = selection }
+        val geometry = work to density
+        if (fovDisplay != selection || fovGeometry != geometry) {
+            fovSession.clear()
+            restoreBounds.clear()
+            fovDisplay = selection
+            fovGeometry = geometry
+        }
         FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,taskCount=null,
             message=if (restore) "원래 창 위치 확인 중…" else "실제 창 수와 최소 크기 검사 중…") }
         windowMutationBusy = true
         val epoch = ++windowMutationEpoch
         fun live() = windowMutationBusy && windowMutationEpoch == epoch &&
-            selectionProvider() == selection && isAuraDex(s) && bridge.permissionGranted &&
+            selectionProvider() == selection && fovGeometry == geometry && isAuraDex(s) && bridge.permissionGranted &&
             fovDensity(s) == density && fovWorkArea(s) == work
         val runner = FovZoneRunner(
             displayId = s.displayId, work = work, config = FovZonePrefs.read(service), minimum = minimum,
@@ -940,6 +949,11 @@ class RemoteDexController(
                     // Do not keep a temporary maximize target after a new verified layout/restore.
                     changed.forEach { restoreBounds.remove(s.displayId to it) }
                     windowMutationBusy = false
+                    if (selectionProvider() != selection || fovDensity(s) != density || fovWorkArea(s) != work || !isAuraDex(s)) {
+                        fovSession.clear()
+                        restoreBounds.clear()
+                        fovGeometry = null
+                    }
                     FovZoneUiState.update { it.copy(busy=false,message=message) }
                     Toast.makeText(service, message, Toast.LENGTH_LONG).show()
                 }

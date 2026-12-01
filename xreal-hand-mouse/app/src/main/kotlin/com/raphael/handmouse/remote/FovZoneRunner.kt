@@ -162,7 +162,8 @@ internal class FovZoneRunner(
         if (index == order.size) { verifyFinal(plan); return }
         val p = order[index]
         read { report ->
-            if (same(report,p.task)?.bounds != p.bounds) { finish("GEOMETRY_CHANGED · 복원 필요"); return@read }
+            if (apps(report).map { it.id }.toSet() != plan.map { it.task.id }.toSet() ||
+                same(report,p.task)?.bounds != p.bounds) { finish("GEOMETRY_CHANGED · 복원 필요"); return@read }
             call(DexTasks.focusCommand(p.task.id)) { code, _ ->
                 if (code != 0) { focusUnavailable = true; verifyFinal(plan); return@call }
                 later(150) { focusNext(plan,order,index+1) }

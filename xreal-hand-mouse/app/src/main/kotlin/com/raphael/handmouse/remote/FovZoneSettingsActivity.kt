@@ -33,6 +33,11 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             applyButton.isEnabled = !state.busy
             restoreButton.isEnabled = !state.busy
             saveButton.isEnabled = !state.busy
+            mode.isEnabled = !state.busy
+            width.isEnabled = !state.busy
+            height.isEnabled = !state.busy
+            overlap.isEnabled = !state.busy
+            manual.isEnabled = !state.busy
             val count = state.taskCount
             if (count != null && count != lastCount && count in 1..8) previewCount.setSelection(count-1)
             lastCount = count
@@ -203,11 +208,16 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         val lines = layout.slots.map { s ->
             val b = s.content
             val ratio = String.format(java.util.Locale.US,"%.2f",s.ratio)
-            "${s.cell}: ${b.width}×${b.height}px · $ratio:1" + if (s.landscape) " 가로형" else " 세로형"
+            val above = layout.slots.any { it.column == s.column && it.content.bottom == b.top }
+            val potential = if (above) minOf(cfg.overlapPx,b.height/3) else 0
+            val extra = if (potential > 0) " · 겹침 적용 시 요청 높이 최대 ${b.height+potential}px" else ""
+            "${s.cell}: ${b.width}×${b.height}px · $ratio:1" +
+                (if (s.landscape) " 가로형" else " 세로형") + extra
         }
         val actualCount = state.taskCount?.let { " · 마지막 조회 $it 창" }.orEmpty()
         val base = "${if (state.work == null) "참고" else "DeX"} ${work.width}×${work.height}px · 최소 계획 ${state.minimum.width}×${state.minimum.height}px\n" +
-            "가능 창 수 ${layout.capacity}$actualCount (폭 하한은 보수적 기준)\n"
+            "가능 창 수 ${layout.capacity}$actualCount (폭 하한은 보수적 기준)\n" +
+            "슬롯 비율 기준; 제목 표시줄 제외 실제 콘텐츠 비율과는 다를 수 있음.\n"
         estimate.text = base + if (layout.feasible) lines.joinToString("\n") else layout.failure()
     }
 }
