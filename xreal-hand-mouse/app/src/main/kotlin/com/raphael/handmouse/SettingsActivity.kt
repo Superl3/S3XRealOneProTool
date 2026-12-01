@@ -130,6 +130,10 @@ class SettingsActivity : AppCompatActivity() {
                     true
                 }
             }
+            findPreference<Preference>("aura_network_camera")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), com.raphael.handmouse.capture.AuraNetworkCameraActivity::class.java))
+                true
+            }
             findPreference<Preference>("remote_overlay_permission")?.setOnPreferenceClickListener {
                 val ctx = requireContext()
                 val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
