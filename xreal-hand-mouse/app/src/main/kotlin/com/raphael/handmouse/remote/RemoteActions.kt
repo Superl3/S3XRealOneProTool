@@ -42,6 +42,10 @@ interface RemoteActions {
     /** Maximizes or restores the window under the DeX cursor (the active window if none). */
     fun toggleMaximize()
 
+    /** Explicit FOV layout reapply; never changes window order on ordinary app clicks. */
+    fun reapplyFovZones(): Boolean = false
+    fun openFovZoneSettings(): Boolean = false
+
     /**
      * Restores the window under the DeX cursor (the active window if none) to its size before it
      * was maximized, but only when it fills the DeX display now; any other window is left alone

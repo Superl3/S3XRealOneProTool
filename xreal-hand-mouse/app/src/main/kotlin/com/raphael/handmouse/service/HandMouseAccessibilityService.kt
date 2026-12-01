@@ -134,6 +134,10 @@ class HandMouseAccessibilityService : AccessibilityService() {
     private lateinit var displayMonitor: DexDisplayMonitor
     private lateinit var prefs: Prefs
     private lateinit var remoteController: RemoteDexController
+
+    /** In-process, non-exported FOV settings entry point. Explicit user action only. */
+    internal fun requestFovZones(restore: Boolean): Boolean =
+        ::remoteController.isInitialized && remoteController.applyFovZones(restore)
     private var voiceController: VoiceCommandController? = null
 
     /** Eye Tools fork: keeps the sound on earphones when the glasses are plugged in (spec J, item 5). */

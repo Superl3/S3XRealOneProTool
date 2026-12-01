@@ -1,0 +1,185 @@
+package com.raphael.handmouse.remote
+
+/** Serialized, explicitly initiated task operations on one verified physical DeX display.
+ * All callbacks run on the main thread, including [later]. Never click app contents or relaunch apps.
+ * The task list is re-read before each mutation and after every resize. Partial results retain
+ * session-local original bounds for explicit Restore. No blind retry or automatic focus loop. */
+internal class FovZoneRunner(
+    private val displayId: Int,
+    private val work: DexTasks.Bounds,
+    private val config: FovZones.Config,
+    private val session: FovZoneSession,
+    private val ownPackage: String,
+    private val command: (Array<String>, (Int,String)->Unit)->Unit,
+    private val layers: (List<DexTasks.Task>)->Map<Int,Int>,
+    private val live: ()->Boolean,
+    private val later: (Long,()->Unit)->Unit,
+    private val log: (String)->Unit,
+    private val complete: (String,Set<Int>)->Unit,
+) {
+    private val changed = linkedSetOf<Int>()
+    private var finished = false
+    private var pending = 0
+    private var captionMissing = false
+
+    private fun finish(status: String) {
+        if (finished) return
+        finished = true
+        log("FOV $status changed=$changed")
+        complete("FOV: $status",changed.toSet())
+    }
+    private fun valid() = !finished && live()
+    private fun call(args: Array<String>, callback: (Int,String)->Unit) {
+        if (!valid()) { finish("CANCELLED"); return }
+        val token = ++pending
+        // RemoteShellBridge has its own command timeout; never accept a late callback as success.
+        later(10_000) { if (!finished && pending == token) finish("COMMAND_TIMEOUT · 복원 필요") }
+        try {
+            command(args) { code, output ->
+                if (finished || pending != token) return@command
+                pending++
+                if (!valid()) { finish("CANCELLED"); return@command }
+                callback(code,output)
+            }
+        } catch (_: Exception) { finish("COMMAND_ERROR · 복원 필요") }
+    }
+    private fun read(callback: (DexTasks.Snapshot)->Unit) {
+        call(DexTasks.LIST_COMMAND) { code, output ->
+            val snap = DexTasks.snapshot(output)
+            if (code != 0 || !snap.completeFor(displayId)) finish("TASK_LIST_UNAVAILABLE")
+            else callback(snap)
+        }
+    }
+    private fun same(s: DexTasks.Snapshot, task: DexTasks.Task): DexTasks.Task? =
+        s.tasks.singleOrNull { it.id == task.id && it.displayId == displayId &&
+            it.component == task.component && it.visible && it.bounds.width > 0 && it.bounds.height > 0 }
+
+    private fun apps(s: DexTasks.Snapshot): List<DexTasks.Task> = s.tasks.filter {
+        val pkg = it.component.substringBefore('/')
+        it.displayId == displayId && it.visible && it.bounds.width > 0 && it.bounds.height > 0 &&
+            '/' in it.component && pkg != ownPackage && pkg != "com.android.systemui" && !DexTasks.isLauncher(it.component)
+    }
+    fun run(restore: Boolean) {
+        log("Begin restore=$restore display=$displayId work=$work config=$config")
+        read { snap ->
+            if (restore) {
+                val items = session.entries().mapNotNull { original ->
+                    same(snap,original.task)?.let { it to original.bounds }
+                }
+                if (items.isEmpty()) { finish("NO_RESTORABLE_WINDOWS"); return@read }
+                restoreNext(items,0)
+                return@read
+            }
+            val tasks = apps(snap)
+            if (tasks.isEmpty()) { finish("NO_APP_WINDOWS"); return@read }
+            if (tasks.size > config.capacity) { finish("TOO_MANY_WINDOWS (${tasks.size}/${config.capacity})"); return@read }
+            if (layers(tasks).size != tasks.size) { finish("AMBIGUOUS_WINDOW_LIST"); return@read }
+            if (config.overlapPx == 0) prepare(tasks, emptyList())
+            else call(SystemCursorQuery.COMMAND) { code, output ->
+                val frames = if (code == 0) SystemCursorQuery.parse(output,displayId).decorFrames else emptyList()
+                prepare(tasks,frames)
+            }
+        }
+    }
+    private fun prepare(tasks: List<DexTasks.Task>, frames: List<SystemCursorQuery.Frame>) {
+        val plan = try {
+            FovZones.plan(work,config,tasks) { t ->
+                val b = t.bounds
+                val matches = frames.filter { f ->
+                    val h = f.bottom-f.top
+                    h in 12..120 && kotlin.math.abs(f.left-b.left) <= 8 &&
+                        kotlin.math.abs(f.right-b.right) <= 8 && kotlin.math.abs(f.top-b.top) <= 8
+                }
+                if (matches.size == 1) matches.single().bottom-matches.single().top
+                else if (config.manualOverlap) config.overlapPx else 0
+            }
+        } catch (_: Exception) { finish("INVALID_LAYOUT"); return }
+        captionMissing = config.overlapPx > 0 && plan.any { p ->
+            p.overlap == 0 && plan.any { q -> q.slot.column == p.slot.column && q.slot.content.bottom == p.slot.content.top }
+        }
+        plan.forEach { log("Plan task=${it.task.id} slot=${it.slot.cell} bounds=${it.bounds} overlap=${it.overlap}") }
+        resizeNext(plan,0)
+    }
+    private fun resizeNext(plan: List<FovZones.Placement>, index: Int) {
+        if (!valid()) { finish("CANCELLED"); return }
+        if (index == plan.size) { focusNext(plan,FovZones.focusOrder(plan),0); return }
+        val p = plan[index]
+        read { snap ->
+            val current = same(snap,p.task)
+            if (current == null || apps(snap).map { it.id }.toSet() != plan.map { it.task.id }.toSet()) {
+                finish("TASK_SET_CHANGED · 복원 필요"); return@read
+            }
+            if (current.bounds == p.bounds) { resizeNext(plan,index+1); return@read }
+            session.remember(current)
+            changed += current.id // also retain for an unconfirmed mutation
+            call(DexTasks.resizeCommand(current.id,p.bounds)) { code, _ ->
+                if (code != 0) { finish("RESIZE_REJECTED task=${current.id} · 복원 필요"); return@call }
+                later(300) {
+                    read { report ->
+                        val actual = same(report,current)
+                        if (actual?.bounds != p.bounds) {
+                            log("RESIZE_MISMATCH task=${current.id} requested=${p.bounds} actual=${actual?.bounds}")
+                            // Android min-size clamping can intrude into reserved FOV. Roll back this
+                            // task only when identity is still known, and stop the batch.
+                            if (actual == null) finish("PARTIAL_RESIZE · 복원 필요")
+                            else restoreOne(actual,current.bounds) { ok ->
+                                finish(if (ok) "MIN_SIZE_OR_CLAMP · 해당 창 원복, 나머지는 복원 가능" else "PARTIAL_RESIZE · 복원 필요")
+                            }
+                        } else resizeNext(plan,index+1)
+                    }
+                }
+            }
+        }
+    }
+    private fun focusNext(plan: List<FovZones.Placement>, order: List<FovZones.Placement>, index: Int) {
+        if (!valid()) { finish("CANCELLED"); return }
+        if (index == order.size) { verifyFinal(plan); return }
+        val p = order[index]
+        read { report ->
+            if (same(report,p.task)?.bounds != p.bounds) { finish("GEOMETRY_CHANGED · 복원 필요"); return@read }
+            call(DexTasks.focusCommand(p.task.id)) { code, _ ->
+                if (code != 0) { finish("Z_ORDER_UNAVAILABLE · 배치됨, 겹침 확인 필요"); return@call }
+                later(150) { focusNext(plan,order,index+1) }
+            }
+        }
+    }
+    private fun verifyFinal(plan: List<FovZones.Placement>) {
+        read { report ->
+            if (apps(report).map { it.id }.toSet() != plan.map { it.task.id }.toSet() ||
+                plan.any { same(report,it.task)?.bounds != it.bounds }) {
+                finish("GEOMETRY_CHANGED · 복원 필요"); return@read
+            }
+            val actual = plan.map { same(report,it.task)!! }
+            val ok = FovZones.orderVerified(plan,layers(actual))
+            finish(when {
+                !ok -> "BOUNDS_VERIFIED · Z_ORDER_UNVERIFIED"
+                captionMissing -> "BOUNDS_VERIFIED · 일부 상단바 미확인"
+                else -> "BOUNDS_VERIFIED · 시야/상단바 육안 확인"
+            })
+        }
+    }
+    private fun restoreOne(task: DexTasks.Task, target: DexTasks.Bounds, callback: (Boolean)->Unit) {
+        call(DexTasks.resizeCommand(task.id,target)) { code, _ ->
+            if (code != 0) { callback(false); return@call }
+            later(300) { read { callback(same(it,task)?.bounds == target) } }
+        }
+    }
+    private fun restoreNext(items: List<Pair<DexTasks.Task,DexTasks.Bounds>>, i: Int) {
+        if (i == items.size) { finish("RESTORE_BOUNDS_VERIFIED"); return }
+        val (task,target) = items[i]
+        read { snap ->
+            val current = same(snap,task)
+            if (current == null) { finish("RESTORE_TASK_CHANGED"); return@read }
+            if (current.bounds == target) {
+                session.forget(task.id)
+                restoreNext(items,i+1)
+            } else {
+                changed += task.id
+                restoreOne(current,target) { ok ->
+                    if (!ok) finish("RESTORE_PARTIAL")
+                    else { session.forget(task.id); restoreNext(items,i+1) }
+                }
+            }
+        }
+    }
+}

@@ -647,7 +647,7 @@ class RemoteControllerOverlay(
                 logTag,
                 "render ($how) open=" + open + " display=" + context.display?.displayId + " corner=" + prefs.corner +
                     " hold=" + hold + " displayRotation=" + orientationTracker.displayRotation + " turns=" + turns +
-                    " landscape=" + landscape,
+                    " landscape=" + landscape + " padMaximized=" + renderedMaximized + " requestedSize=" + lp.width + "x" + lp.height,
             )
         }
         // The air mouse turns its axes exactly when the panel visibly turns, never mid-touch.
@@ -1113,19 +1113,19 @@ class RemoteControllerOverlay(
         val overlays = ArrayList<View>()
         val margin = PAD_BUTTON_MARGIN_DP
         val top = Gravity.TOP or Gravity.END
-        // A round icon button like the others (user 2026-11-19): ⤢ enlarges, ⤡ shrinks back.
-        val enlarge = padButton(
-            if (padMaximized) "⤡" else "⤢",
-            if (padMaximized) "터치패드 원래 크기로" else "터치패드 화면 가득",
-            active = padMaximized,
-        ).apply {
-            // The arrow glyphs render small at the shared size (device screenshot 2026-11-19).
-            textSize = 24f
-            // The re-render waits for the lift (requestRender).
-            actOnPress(this, "$text (touchpad size)") {
+        // Vector icons, independent of the handset font's arrow glyph coverage.
+        val enlarge = ImageButton(context).apply {
+            setImageResource(if (padMaximized) R.drawable.ic_remote_contract else R.drawable.ic_remote_expand)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            contentDescription = if (padMaximized) "터치패드 원래 크기로" else "터치패드 화면 가득"
+            setPadButtonActive(this, padMaximized)
+            // Use the existing cancel-aware classifier, not a size mutation on ACTION_DOWN.
+            tapOrHold(this, "touchpad size", {
                 padMaximized = !padMaximized
+                android.util.Log.i(logTag, "touchpad size requested maximized=$padMaximized")
                 requestRender()
-            }
+            }) { false }
         }
         // Right end: the red close (collapse) button, then the enlarge switch left of it (user
         // 2026-11-19). Without the floating buttons the switch takes the right end.
@@ -1402,7 +1402,9 @@ class RemoteControllerOverlay(
 
     /** One-touch recenter, also useful in touchpad mode. No hold or menu navigation required. */
     private fun recenterButton(): View =
-        momentary("◎", "커서를 화면 가운데로 (Recenter)") { actions.recenter() }
+        holdButton("◎", "탭: 커서 리센터 · 길게: FOV Zones 설정", { actions.recenter() }) {
+            actions.openFovZoneSettings()
+        }
 
     /** Explicit close button for cases where the input filter cancels a long press.
      * Uses the same tap classifier as Back/Home, including its narrow filter-cancel case,
@@ -1428,15 +1430,17 @@ class RemoteControllerOverlay(
             prefs.airMouse
         }.also { homeButtonView = it }
 
-    /**
-     * Maximize or restore the window under the cursor. A long press does the same as a tap (user
-     * 2026-11-19: the toggle already restores, so the two must not differ).
-     */
-    private fun maximizeWindowButton(): View =
-        holdButton("▣", "커서 아래 창 최대화 또는 복원", { actions.toggleMaximize() }) {
-            actions.toggleMaximize()
-            true
+    /** Tap maximizes/restores one real task; hold explicitly reorders the saved FOV layout. */
+    private fun maximizeWindowButton(): View = ImageButton(context).apply {
+        background = rounded(Color.argb(220, 48, 52, 59), 14f)
+        setImageResource(R.drawable.ic_remote_window_size)
+        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(9), dp(9), dp(9), dp(9))
+        contentDescription = "탭: 창 최대화/복원 · 길게: FOV Zones 재정렬"
+        tapOrHold(this, "window size / FOV zones", { actions.toggleMaximize() }) {
+            actions.reapplyFovZones()
         }
+    }
 
     /** A panel button with a tap and a long action ([tapOrHold]); [hold] says whether it acted. */
     private fun holdButton(label: String, description: String, tap: () -> Unit, hold: () -> Boolean): TextView =

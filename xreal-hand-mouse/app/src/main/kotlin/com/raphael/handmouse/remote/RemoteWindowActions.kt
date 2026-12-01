@@ -40,6 +40,29 @@ class RemoteWindowActions(
     /** A stable accessibility target. Never retarget a destructive action after a shell wait. */
     internal data class TargetRef(val id: Int, val packageName: String?, val bounds: Rect)
 
+    /** Match distinct real application windows, not desktop/system UI or a stale package guess.
+     * Captions may be excluded from accessibility bounds. Prefer near exact geometry, otherwise
+     * require a unique application window AND unique task for the package. */
+    internal fun fovLayers(displayId: Int, tasks: List<DexTasks.Task>): Map<Int, Int> {
+        data class App(val pkg: String, val bounds: DexTasks.Bounds, val layer: Int)
+        val apps = applicationWindows(windows(displayId)).mapNotNull { w ->
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: return@mapNotNull null
+            if (pkg == service.packageName || pkg == "com.android.systemui" || DexTasks.isLauncher(pkg)) return@mapNotNull null
+            val b = boundsOf(w)
+            App(pkg, DexTasks.Bounds(b.left, b.top, b.right, b.bottom), w.layer)
+        }
+        val result = mutableMapOf<Int, Int>()
+        for (task in tasks) {
+            val pkg = task.component.substringBefore('/')
+            val byPackage = apps.filter { it.pkg == pkg }
+            val exact = byPackage.filter { DexTasks.near(it.bounds, task.bounds) }
+            val app = exact.singleOrNull() ?: if (exact.isEmpty() && byPackage.size == 1 &&
+                tasks.count { it.component.substringBefore('/') == pkg } == 1) byPackage.single() else null
+            if (app != null) result[task.id] = app.layer
+        }
+        return result
+    }
+
     internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? {
         val selected = target(windows(display.displayId), display, x, y) ?: return null
         val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
