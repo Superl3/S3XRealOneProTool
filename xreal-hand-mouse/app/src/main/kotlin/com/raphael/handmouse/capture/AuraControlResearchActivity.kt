@@ -32,7 +32,8 @@ class AuraControlResearchActivity : AppCompatActivity() {
     private var exportCopy: ByteArray? = null
     private var running = false
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) choose(AuraRgbExperiment.Mode.RGB_TRIAL) else line("Camera permission denied. No START sent.")
+        if (it) line("Camera permission granted. Tap RGB trial again to select a route and confirm.")
+        else line("Camera permission denied. No START sent.")
     }
     private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("video/hevc")) { uri ->
         val bytes = exportCopy

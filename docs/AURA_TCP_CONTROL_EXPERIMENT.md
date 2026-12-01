@@ -31,4 +31,4 @@ Log: adb logcat -v threadtime -s AuraRgbControl AuraNetworkCamera AndroidRuntime
 
 ## Status
 
-Author-tested pure control framing on JVM; Android UI/network lifecycle and actual device behavior pending. Unit tests are included; synthetic success does not establish camera availability. This is an extension of PR #3; do not change main, release APK or Outdoor FX. Test session reports results, not speculative feature development.
+Author compiled the exact pure Kotlin control wire, evidence parser and RGB experiment sources with kotlinc. A standalone JVM harness passed 16 framing/response checks and all eight synthetic session test methods (using a local annotation stub, not the full Gradle/JUnit runner). Cases cover version gate, preexisting data, explicit rejection, ACK without frames, candidate extraction, lost reply cleanup, cancellation and device detach. Android UI/network lifecycle, full Gradle build and actual device behavior remain pending. Synthetic success does not establish camera availability. This is an extension of PR #3; do not change main, release APK or Outdoor FX. Test session reports results, not speculative feature development.
