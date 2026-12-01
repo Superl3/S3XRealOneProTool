@@ -21,6 +21,7 @@ internal class FovZoneRunner(
     private var finished = false
     private var pending = 0
     private var captionMissing = false
+    private var missingOriginals = 0
 
     private fun finish(status: String) {
         if (finished) return
@@ -39,7 +40,8 @@ internal class FovZoneRunner(
                 if (finished || pending != token) return@command
                 pending++
                 if (!valid()) { finish("CANCELLED"); return@command }
-                callback(code,output)
+                try { callback(code,output) }
+                catch (e: Exception) { log("Callback error ${e.javaClass.simpleName}: ${e.message}"); finish("EXPERIMENT_ERROR · 복원 필요") }
             }
         } catch (_: Exception) { finish("COMMAND_ERROR · 복원 필요") }
     }
@@ -66,6 +68,7 @@ internal class FovZoneRunner(
                 val items = session.entries().mapNotNull { original ->
                     same(snap,original.task)?.let { it to original.bounds }
                 }
+                missingOriginals = session.entries().size - items.size
                 if (items.isEmpty()) { finish("NO_RESTORABLE_WINDOWS"); return@read }
                 restoreNext(items,0)
                 return@read
@@ -74,6 +77,7 @@ internal class FovZoneRunner(
             if (tasks.isEmpty()) { finish("NO_APP_WINDOWS"); return@read }
             if (tasks.size > config.capacity) { finish("TOO_MANY_WINDOWS (${tasks.size}/${config.capacity})"); return@read }
             if (layers(tasks).size != tasks.size) { finish("AMBIGUOUS_WINDOW_LIST"); return@read }
+            session.retainTasks(tasks)
             if (config.overlapPx == 0) prepare(tasks, emptyList())
             else call(SystemCursorQuery.COMMAND) { code, output ->
                 val frames = if (code == 0) SystemCursorQuery.parse(output,displayId).decorFrames else emptyList()
@@ -90,8 +94,16 @@ internal class FovZoneRunner(
                     h in 12..120 && kotlin.math.abs(f.left-b.left) <= 8 &&
                         kotlin.math.abs(f.right-b.right) <= 8 && kotlin.math.abs(f.top-b.top) <= 8
                 }
-                if (matches.size == 1) matches.single().bottom-matches.single().top
-                else if (config.manualOverlap) config.overlapPx else 0
+                val measured = matches.singleOrNull()?.let { it.bottom-it.top }
+                if (measured != null) session.rememberCaption(t,measured)
+                val known = measured ?: session.caption(t)
+                if (known != null) {
+                    log("Caption task=${t.id} px=$known source=${if (measured != null) "measured" else "same-session cache"}")
+                    known
+                } else if (config.manualOverlap) {
+                    log("Caption task=${t.id} manual px=${config.overlapPx}; content may be obscured")
+                    config.overlapPx
+                } else 0
             }
         } catch (_: Exception) { finish("INVALID_LAYOUT"); return }
         captionMissing = config.overlapPx > 0 && plan.any { p ->
@@ -165,7 +177,10 @@ internal class FovZoneRunner(
         }
     }
     private fun restoreNext(items: List<Pair<DexTasks.Task,DexTasks.Bounds>>, i: Int) {
-        if (i == items.size) { finish("RESTORE_BOUNDS_VERIFIED"); return }
+        if (i == items.size) {
+            finish(if (missingOriginals == 0) "RESTORE_BOUNDS_VERIFIED" else "RESTORE_MATCHED_ONLY · missing=$missingOriginals")
+            return
+        }
         val (task,target) = items[i]
         read { snap ->
             val current = same(snap,task)

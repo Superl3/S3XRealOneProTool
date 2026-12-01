@@ -219,6 +219,7 @@ class RemoteDexController(
         val selection = selectionProvider()
         if (selection != fovDisplay) {
             fovSession.clear()
+            restoreBounds.clear()
             fovDisplay = selection
             windowMutationEpoch++
             windowMutationBusy = false
@@ -1055,6 +1056,7 @@ class RemoteDexController(
     }
 
     override fun minimizeActive() {
+        if (windowMutationBusy) { windowFailure("이전 창 제어 확인 중"); return }
         val s = bounds()
         if (s == null) {
             logAction("minimizeActive: no display")

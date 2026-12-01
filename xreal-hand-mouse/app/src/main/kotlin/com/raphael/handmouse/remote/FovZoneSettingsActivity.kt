@@ -88,8 +88,8 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 canvas.drawColor(Color.BLACK)
                 val work = DexTasks.Bounds(0,0,1920,1080)
                 val clear = FovZones.clearArea(work,cfg)
-                val sx = width.toFloat()/1920
-                val sy = height.toFloat()/1080
+                val sx = this.width.toFloat()/1920
+                val sy = this.height.toFloat()/1080
                 for (slot in FovZones.slots(work,cfg,cfg.capacity)) {
                     val b = slot.content
                     p.color = Color.rgb(42,76,105)

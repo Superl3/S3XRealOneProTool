@@ -93,12 +93,24 @@ internal object FovZones {
 internal class FovZoneSession {
     data class Original(val task: DexTasks.Task, val bounds: DexTasks.Bounds)
     private val originals = linkedMapOf<Int,Original>()
+    private data class Caption(val component: String, val display: Int, val height: Int)
+    private val captions = mutableMapOf<Int,Caption>()
     fun remember(task: DexTasks.Task) {
         val old = originals[task.id]
         if (old == null || old.task.component != task.component || old.task.displayId != task.displayId)
             originals[task.id] = Original(task,task.bounds)
     }
     fun entries() = originals.values.toList()
-    fun forget(id: Int) { originals.remove(id) }
-    fun clear() { originals.clear() }
+    fun rememberCaption(task: DexTasks.Task, height: Int) {
+        if (height in 12..120) captions[task.id] = Caption(task.component,task.displayId,height)
+    }
+    fun caption(task: DexTasks.Task): Int? = captions[task.id]?.takeIf {
+        it.component == task.component && it.display == task.displayId
+    }?.height
+    fun retainTasks(tasks: List<DexTasks.Task>) {
+        val ids = tasks.map { it.id }.toSet()
+        captions.keys.retainAll(ids)
+    }
+    fun forget(id: Int) { originals.remove(id); captions.remove(id) }
+    fun clear() { originals.clear(); captions.clear() }
 }

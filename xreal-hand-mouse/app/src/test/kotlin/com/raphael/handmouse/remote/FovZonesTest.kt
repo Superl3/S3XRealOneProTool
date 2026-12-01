@@ -47,6 +47,16 @@ class FovZonesTest {
         session.clear()
         assertTrue(session.entries().isEmpty())
     }
+    @Test fun captionCacheIsBoundToCurrentTaskAndDisplay() {
+        val session = FovZoneSession()
+        val task = tasks(1).single()
+        session.rememberCaption(task,60)
+        assertEquals(60,session.caption(task.copy(bounds=DexTasks.Bounds(0,0,250,400))))
+        assertNull(session.caption(task.copy(displayId=3)))
+        assertNull(session.caption(task.copy(component="other/.Main")))
+        session.retainTasks(emptyList())
+        assertNull(session.caption(task))
+    }
     @Test fun defaultAndOffsetWorkArea() {
         val cfg = FovZones.Config()
         assertEquals(FovZones.Mode.ALL_CENTER,cfg.mode)
