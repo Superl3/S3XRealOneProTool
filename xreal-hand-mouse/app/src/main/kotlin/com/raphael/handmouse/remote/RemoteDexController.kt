@@ -702,7 +702,8 @@ class RemoteDexController(
             mainHandler.removeCallbacks(headLiveCheck)
             mainHandler.postDelayed(headLiveCheck, HEAD_LIVE_CHECK_MS)
         } else {
-            android.util.Log.w(logTag, "glasses IMU unavailable; the air mouse runs without head compensation")
+            airMouse.headRates = { null }
+            android.util.Log.w(logTag, "glasses IMU unavailable; compensated gyro motion inhibited")
         }
         android.util.Log.d(logTag, "head motion started=$headStarted live=${source.isLive}")
         notifyHeadLiveIfChanged()
