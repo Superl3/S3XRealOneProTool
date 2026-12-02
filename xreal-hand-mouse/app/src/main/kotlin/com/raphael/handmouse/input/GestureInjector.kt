@@ -78,6 +78,9 @@ class GestureInjector(private val service: AccessibilityService) {
          * [DRAG_SEGMENT_DURATION_MS] e permanecer continuável. 2px é invisível no DeX mas
          * inequivocamente não-degenerado. */
         private const val DRAG_MIN_SEGMENT_PX = 2f
+
+        /** Forget an ending chain if a removed display never delivers its final callback. */
+        private const val DRAG_END_TIMEOUT_MS = 1_000L
     }
 
     /** Handler da main thread — só pro gap agendado do [doubleTap] (o postDelayed do 2º tap).
@@ -277,6 +280,11 @@ class GestureInjector(private val service: AccessibilityService) {
         return true
     }
 
+    /** Lets a caller report a refused initial stroke without treating it as a held drag. */
+    fun isDragActive(token: Int): Boolean = synchronized(lock) {
+        currentDragStroke != null && dragGeneration == token
+    }
+
     /** Segue a mão. Com stroke em voo, só coalesce em [pendingTarget] (a posição mais recente
      * vence — quem despacha é o `onCompleted`); sem stroke em voo, despacha imediatamente. Sem
      * efeito (loga e ignora) se não há [beginDrag] ativo. */
@@ -293,15 +301,41 @@ class GestureInjector(private val service: AccessibilityService) {
     /** Finaliza o drag. Com stroke em voo, agenda a stroke final pro próximo `onCompleted`
      * (no máximo ~1 segmento de atraso); sem stroke em voo, despacha já. Sem efeito (loga e
      * ignora) se não há [beginDrag] ativo. */
-    fun endDrag(x: Float, y: Float, token: Int) = synchronized(lock) {
+    fun endDrag(x: Float, y: Float, token: Int): Unit = synchronized(lock) {
         if (!ownsChain(token, "endDrag($x, $y)")) return
         Log.d(TAG, "endDrag pedido em ($x, $y) display=$dragDisplayId (inFlight=$strokeInFlight)")
         pendingTarget = null
         if (strokeInFlight) {
             pendingEnd = x to y
+            mainHandler.postDelayed({
+                synchronized(lock) {
+                    if (token == dragGeneration && pendingEnd != null) {
+                        Log.w(TAG, "Ending drag lost its display callback; clearing the owned chain")
+                        clearDragChain()
+                    }
+                }
+            }, DRAG_END_TIMEOUT_MS)
         } else {
             dispatchNextSegment(x, y, willContinue = false, label = "endDrag")
         }
+    }
+
+    /** Ends the owned chain on its ORIGINAL display even if the current overlay/selection is gone.
+     * Use the chain's last requested endpoint; never obtain coordinates from a replacement screen. */
+    fun endDrag(token: Int): Unit = synchronized(lock) {
+        if (!ownsChain(token, "endDrag")) return
+        val endpoint = pendingEnd ?: pendingTarget ?: (dragLastX to dragLastY)
+        endDrag(endpoint.first, endpoint.second, token)
+    }
+
+    /** A refused/cancelled chain cannot be continued. Invalidate every late callback as well. */
+    private fun clearDragChain() {
+        dragGeneration++
+        currentDragStroke = null
+        dragDisplayId = -1
+        strokeInFlight = false
+        pendingTarget = null
+        pendingEnd = null
     }
 
     /** Despacha o próximo segmento da cadeia (fim anterior → alvo), como continuação da stroke
@@ -359,7 +393,7 @@ class GestureInjector(private val service: AccessibilityService) {
             .build()
         val seq = ++dragStrokeSeq
         val dispatchAt = android.os.SystemClock.uptimeMillis()
-        val accepted = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+        val callback = object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 val dt = android.os.SystemClock.uptimeMillis() - dispatchAt
                 Log.d(TAG, "$label #$seq: COMPLETED após ${dt}ms (willContinue=$willContinue) display=$displayId")
@@ -386,16 +420,21 @@ class GestureInjector(private val service: AccessibilityService) {
                     if (generation != dragGeneration || !willContinue) return
                     // Cadeia morta — o sistema não vai aceitar continuação de stroke cancelada.
                     Log.w(TAG, "cadeia de drag cancelada pelo sistema — resetando estado do drag")
-                    currentDragStroke = null
-                    dragDisplayId = -1
-                    strokeInFlight = false
-                    pendingTarget = null
-                    pendingEnd = null
+                    clearDragChain()
                 }
             }
-        }, null)
+        }
+        val accepted = try {
+            service.dispatchGesture(gesture, callback, null)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "$label #$seq: dispatch failed on display=$displayId", e)
+            false
+        }
         if (!accepted) {
             Log.w(TAG, "$label #$seq: dispatchGesture recusou a stroke (display=$displayId)")
+            synchronized(lock) {
+                if (generation == dragGeneration && currentDragStroke === stroke) clearDragChain()
+            }
         }
     }
 }

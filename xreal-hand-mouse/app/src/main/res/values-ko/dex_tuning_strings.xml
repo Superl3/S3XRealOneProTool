@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dex_tune_idle">상태 조회 또는 프리셋 선택</string>
+    <string name="dex_tune_none">없음</string>
+    <string name="dex_tune_recovery">복구 명령 (마지막 표시를 현재 Aura 디스플레이 ID로 교체): %1$s</string>
+    <string name="dex_tune_saved_recovery">저장된 복구 안내 · 변경 전 현재 상태를 조회하세요.</string>
+    <string name="dex_tune_snapshot">wm 기본 %1$s / override %2$s · DPI %3$d / override %4$s</string>
+    <string name="dex_tune_busy">다른 시험 또는 창 제어가 진행 중입니다.</string>
+    <string name="dex_tune_no_target">Aura 직결 DeX 연결을 확인할 수 없습니다.</string>
+    <string name="dex_tune_no_permission">Shizuku 권한이 필요합니다.</string>
+    <string name="dex_tune_reading">현재 해상도/DPI 조회 중…</string>
+    <string name="dex_tune_read_failed">wm 상태를 정확히 읽지 못했습니다. 설정은 변경하지 않았습니다.</string>
+    <string name="dex_tune_current">현재 디스플레이 상태</string>
+    <string name="dex_tune_saving">변경 전 override 저장 중…</string>
+    <string name="dex_tune_before_unknown">이전 override를 확인할 수 없어 변경하지 않았습니다.</string>
+    <string name="dex_tune_already_set">이미 해당 설정입니다.</string>
+    <string name="dex_tune_save_failed">이전 값을 저장하지 못해 변경하지 않았습니다.</string>
+    <string name="dex_tune_confirm">%1$d초 안에 유지하세요. 확인하지 않으면 이전 값으로 복원합니다.</string>
+    <string name="dex_tune_command_error">명령 오류가 났지만 override가 관측되어 원복합니다…</string>
+    <string name="dex_tune_not_applied">요청한 override가 적용되지 않았습니다. 이전 값이 유지됩니다.</string>
+    <string name="dex_tune_mismatch">요청과 실제 값이 다릅니다. 상태 조회와 복원 후 다시 시험하세요.</string>
+    <string name="dex_tune_kept">현재 override를 유지합니다. 이 연결에서는 이전 값으로 원복할 수 있습니다.</string>
+    <string name="dex_tune_nothing_to_undo">현재 연결에 복원할 시험이 없습니다.</string>
+    <string name="dex_tune_restoring">이전 override 확인 및 복원 중…</string>
+    <string name="dex_tune_restore_read_failed">복원 전 현재 값을 확인하지 못했습니다. 복구 안내를 보관합니다.</string>
+    <string name="dex_tune_original_verified">이전 값이 유지되고 있음을 확인했습니다.</string>
+    <string name="dex_tune_external_change">다른 설정이 적용되어 자동 원복을 중단했습니다.</string>
+    <string name="dex_tune_restored">이전 override 복원을 확인했습니다.</string>
+    <string name="dex_tune_restore_unverified">이전 override 복원을 확인하지 못했습니다. 저장된 복구 명령을 확인하세요.</string>
+    <string name="dex_tune_disconnected">연결이 종료되었습니다. 저장된 복구 안내를 확인하세요.</string>
+    <string name="dex_tune_connection_changed">연결 또는 권한이 변경되어 자동 복원을 중단했습니다.</string>
+    <string name="dex_tune_timeout">셸 응답 시간이 초과되었습니다. 진행 중 명령 종료를 기다리며 복구 안내를 유지합니다.</string>
+    <string name="dex_tune_timeout_finished">시간 초과된 명령이 종료되었습니다. 현재 상태 조회 후 복원하세요.</string>
+    <string name="dex_tune_error">시험 결과를 확인하지 못했습니다. 현재 상태와 복구 안내를 확인하세요.</string>
+    <string name="dex_tune_expired_waiting">확인 시간이 종료되었습니다. 진행 중인 입력이 끝나면 이전 값으로 복원합니다.</string>
+    <string name="dex_tune_recovery_first">이전 시험의 상태 조회와 복원부터 완료하세요. 복구 값은 보존되어 있습니다.</string>
+    <string name="dex_tune_preset_size_reset">DeX 해상도 override 해제</string>
+    <string name="dex_tune_preset_1200">1920×1200 논리 해상도 (실험)</string>
+    <string name="dex_tune_preset_200">가독성 · DPI 200</string>
+    <string name="dex_tune_preset_180">균형 · DPI 180</string>
+    <string name="dex_tune_preset_176">멀티태스킹 · DPI 176</string>
+    <string name="dex_tune_preset_172">멀티태스킹 · DPI 172</string>
+    <string name="dex_tune_preset_160">고밀도 · DPI 160</string>
+    <string name="dex_tune_preset_dpi_reset">DPI override 해제</string>
+    <string name="dex_tune_previous_recovery">이전 연결 또는 앱 재시작 전의 복구 안내입니다. 현재 상태와 비교해 필요한 명령만 사용하세요. 순서대로 실행하는 목록이 아닙니다.</string>
+</resources>

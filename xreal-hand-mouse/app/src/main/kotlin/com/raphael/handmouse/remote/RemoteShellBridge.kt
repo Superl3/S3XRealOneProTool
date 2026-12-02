@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
@@ -40,6 +41,8 @@ class RemoteShellBridge(
         private const val TAG = "RemoteShellBridge"
         private const val REQUEST_CODE = 0x5844
         private const val MAX_PENDING_COMMANDS = 4
+        private const val MAX_PENDING_RUNS = 16
+        private const val KEY_EXPIRY_MS = 2_000L
         private const val PERMISSION_POLL_ATTEMPTS = 120
         private const val PERMISSION_POLL_INTERVAL_MS = 250L
         private const val MOUSE_FAILURE_LOG_EVERY = 100
@@ -74,10 +77,12 @@ class RemoteShellBridge(
     private var bindRequested = false
     @Volatile
     private var destroyed = false
-    private val pendingCommands = ArrayDeque<Array<String>>()
+    private data class PendingKey(val argv: Array<String>, val expiresAt: Long)
+    private val pendingCommands = ArrayDeque<PendingKey>()
 
     /** [runCommand] calls waiting for the shell service. Main thread. */
-    private class PendingRun(val command: Array<String>, val onResult: (Int, String) -> Unit)
+    private class PendingRun(val command: Array<String>, val stillValid: () -> Boolean,
+        val onResult: (Int, String) -> Unit)
     private val pendingRuns = ArrayList<PendingRun>()
 
     // Virtual mouse state. The open callbacks and the generation are touched on the main thread only;
@@ -165,9 +170,8 @@ class RemoteShellBridge(
                 return
             }
             if (permissionPollRemaining == 0) {
-                // Nobody answered the prompt in time. Keys stay queued as before; a mouse open (or a
-                // runCommand) gets its "no". A later grant still arrives through permissionResult
-                // (onShizukuEvent).
+                // Old Back/Home presses must not replay when permission is granted much later.
+                pendingCommands.clear()
                 failPendingMouseOpens(MouseOpenResult.TIMEOUT)
                 return
             }
@@ -284,6 +288,13 @@ class RemoteShellBridge(
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
 
+    /** Shizuku 13 may not deliver a new binder to a process already running when its server
+     * starts. Do not claim that permission denial and a missing binder are the same. */
+    internal fun permissionHint(): String =
+        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false))
+            "Shizuku 연결 없음. 서버를 시작한 뒤에도 연결되지 않으면 Eye Tools 앱/접근성 서비스 프로세스를 재시작하세요."
+        else "Shizuku 권한 필요. Shizuku에서 Eye Tools 허용 상태를 확인하세요."
+
     fun destroy() {
         if (destroyed) return
         destroyed = true
@@ -314,13 +325,13 @@ class RemoteShellBridge(
     }
 
     fun keyEvent(displayId: Int, keyCode: String): DispatchResult {
-        val command = arrayOf(
+        val command = PendingKey(arrayOf(
             "/system/bin/input",
             "-d",
             displayId.toString(),
             "keyevent",
             keyCode,
-        )
+        ), SystemClock.uptimeMillis() + KEY_EXPIRY_MS)
         if (remote != null) {
             submit(command)
             return DispatchResult.SENT
@@ -344,10 +355,26 @@ class RemoteShellBridge(
      * after [destroy].
      */
     fun runCommand(argv: Array<String>, onResult: (exitCode: Int, output: String) -> Unit) {
+        runCommandIf(argv, { true }, onResult)
+    }
+
+    /** Like [runCommand], with a main-thread check both now and just before actual dispatch.
+     * Use a session/operation token here for mutations: checking only a late result cannot stop
+     * a command that spent its lifetime waiting behind a slow query or a permission dialog. */
+    fun runCommandIf(argv: Array<String>, stillValid: () -> Boolean,
+        onResult: (exitCode: Int, output: String) -> Unit) {
         if (destroyed) return
-        val run = PendingRun(argv.copyOf(), onResult)
+        if (!runCatching(stillValid).getOrDefault(false)) {
+            onResult(COMMAND_NOT_RUN, "not run: operation expired")
+            return
+        }
+        val run = PendingRun(argv.copyOf(), stillValid, onResult)
         if (remote != null) {
             submitRun(run)
+            return
+        }
+        if (pendingRuns.size >= MAX_PENDING_RUNS) {
+            onResult(COMMAND_NOT_RUN, "not run: too many requests waiting for the shell")
             return
         }
         pendingRuns += run
@@ -367,6 +394,7 @@ class RemoteShellBridge(
      */
     fun openMouse(displayId: Int, onResult: (MouseOpenResult) -> Unit) {
         if (destroyed) return
+        if (displayId <= 0) { onResult(MouseOpenResult.DISCONNECTED); return }
         // The latest request names the display; the shell checks the pointer is there (PointerDisplayCheck).
         mouseDisplayId = displayId
         if (remote != null) {
@@ -419,10 +447,11 @@ class RemoteShellBridge(
     fun closeMouse() {
         resetMouse()
         answerPendingMouseOpens(MouseOpenResult.DISCONNECTED)
-        if (destroyed || remote == null) return
+        val binder = remote ?: return
+        if (destroyed) return
         try {
             worker.execute(MouseTask {
-                remote?.let { binder ->
+                if (!destroyed && remote === binder) {
                     val (code, message) = mouseCall(binder, RemoteShellProtocol.TRANSACTION_MOUSE_CLOSE)
                     if (code != 0) Log.w(TAG, "virtual mouse close failed ($code): $message")
                 }
@@ -573,10 +602,14 @@ class RemoteShellBridge(
     private fun submitMouseOpen(callbacks: List<(MouseOpenResult) -> Unit>) {
         val generation = mouseGeneration
         val displayId = mouseDisplayId
+        val binder = remote
         val task = MouseTask {
-            val binder = remote
-            val (code, message) = if (binder == null) {
-                MouseOpenResult.CALL_FAILED to "not connected"
+            val valid = CommandPreflight.check(post = mainHandler::post, valid = {
+                !destroyed && remote === binder && mouseGeneration == generation &&
+                    mouseDisplayId == displayId && permissionGranted
+            })
+            val (code, message) = if (binder == null || !valid) {
+                MouseOpenResult.CALL_FAILED to "mouse request or shell session expired"
             } else {
                 mouseCall(binder, RemoteShellProtocol.TRANSACTION_MOUSE_OPEN, displayId)
             }
@@ -690,12 +723,14 @@ class RemoteShellBridge(
         if (!destroyed && waiting != null) remote?.let { sendTouchSubscribe(it, waiting) }
     }
 
-    private fun submit(command: Array<String>) {
+    private fun submit(command: PendingKey) {
         if (destroyed) return
+        val binder = remote
         try {
             worker.execute {
-                val (code, output) = exec(command)
-                if (code != 0) Log.w(TAG, "${command.joinToString(" ")} failed ($code): ${output.trim()}")
+                if (SystemClock.uptimeMillis() > command.expiresAt) return@execute
+                val (code, output) = exec(command.argv, binder)
+                if (code != 0) Log.w(TAG, "${command.argv.joinToString(" ")} failed ($code): ${output.trim()}")
             }
         } catch (e: RejectedExecutionException) {
             Log.w(TAG, "shell worker stopped", e)
@@ -704,8 +739,13 @@ class RemoteShellBridge(
 
     private fun submitRun(run: PendingRun) {
         if (destroyed) return
+        val binder = remote
         val task = MouseTask {
-            val (code, output) = exec(run.command)
+            val valid = CommandPreflight.check(post = mainHandler::post, valid = {
+                !destroyed && remote === binder && permissionGranted && run.stillValid()
+            })
+            val (code, output) = if (valid) exec(run.command, binder)
+                else COMMAND_NOT_RUN to "not run: operation or shell session expired"
             mainHandler.post { if (!destroyed) run.onResult(code, output) }
         }
         try {
@@ -732,8 +772,9 @@ class RemoteShellBridge(
         }
     }
 
-    private fun exec(command: Array<String>): Pair<Int, String> {
-        val binder = remote ?: return -1 to "not connected"
+    private fun exec(command: Array<String>, expectedBinder: IBinder?): Pair<Int, String> {
+        val binder = expectedBinder ?: return COMMAND_NOT_RUN to "not connected"
+        if (destroyed || remote !== binder) return COMMAND_NOT_RUN to "shell session changed"
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {

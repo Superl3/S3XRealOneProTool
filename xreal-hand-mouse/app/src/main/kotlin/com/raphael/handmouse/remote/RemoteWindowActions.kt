@@ -40,12 +40,70 @@ class RemoteWindowActions(
     /** A stable accessibility target. Never retarget a destructive action after a shell wait. */
     internal data class TargetRef(val id: Int, val packageName: String?, val bounds: Rect)
 
-    internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? {
-        val selected = target(windows(display.displayId), display, x, y) ?: return null
-        val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
-        if (pkg != null && (DexTasks.isLauncher(pkg) || pkg == service.packageName || pkg == "com.android.systemui")) return null
-        return TargetRef(selected.id, pkg, boundsOf(selected))
+    /** Match distinct real application windows, not desktop/system UI or a stale package guess.
+     * Captions may be excluded from accessibility bounds. Prefer near exact geometry, otherwise
+     * require a unique application window AND unique task for the package. */
+    internal fun fovLayers(displayId: Int, tasks: List<DexTasks.Task>): Map<Int, Int> {
+        data class App(val id: Int, val pkg: String, val bounds: DexTasks.Bounds, val layer: Int)
+        val apps = applicationWindows(windows(displayId)).mapNotNull { w ->
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: return@mapNotNull null
+            if (pkg == service.packageName || pkg == "com.android.systemui" || DexTasks.isLauncher(pkg)) return@mapNotNull null
+            val b = boundsOf(w)
+            App(w.id, pkg, DexTasks.Bounds(b.left, b.top, b.right, b.bottom), w.layer)
+        }
+        val result = mutableMapOf<Int, Int>()
+        val used = mutableSetOf<Int>()
+        for (task in tasks) {
+            val pkg = task.component.substringBefore('/')
+            val byPackage = apps.filter { it.pkg == pkg }
+            val exact = byPackage.filter { DexTasks.near(it.bounds, task.bounds) }
+            val app = exact.singleOrNull() ?: if (exact.isEmpty() && byPackage.size == 1 &&
+                tasks.count { it.component.substringBefore('/') == pkg } == 1) byPackage.single() else null
+            if (app != null && used.add(app.id)) result[task.id] = app.layer
+        }
+        return result
     }
+
+    /** Non-task windows block masking. Skip only a uniquely matched app, known desktop,
+     * our own overlay, or a SystemUI window with the exact confirmed caption frame. */
+    internal fun captionMaskBlockers(displayId: Int,tasks: List<DexTasks.Task>,layers: Map<Int,Int>,
+                                      frames: List<SystemCursorQuery.Frame>): List<DexTasks.Bounds>? = try {
+        val list=windows(displayId)
+        if(list.isEmpty() || layers.size!=tasks.size) null else list.mapNotNull { w ->
+            val r=boundsOf(w)
+            val b=DexTasks.Bounds(r.left,r.top,r.right,r.bottom)
+            if(b.width<=0 || b.height<=0) return@mapNotNull null
+            val pkg=w.root?.packageName?.toString()
+            if(w.type==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && pkg==service.packageName)
+                return@mapNotNull null
+            if(w.type==AccessibilityWindowInfo.TYPE_APPLICATION && pkg!=null && DexTasks.isLauncher(pkg))
+                return@mapNotNull null
+            if(w.type==AccessibilityWindowInfo.TYPE_APPLICATION && tasks.count {
+                it.component.substringBefore('/')==pkg && layers[it.id]==w.layer
+            }==1) return@mapNotNull null
+            if(pkg=="com.android.systemui" && frames.count { CaptionMaskPolicy.bounds(it)==b }==1)
+                return@mapNotNull null
+            b
+        }
+    } catch(e: Exception) { Log.w(TAG,"Caption blocker evidence unavailable",e); null }
+
+    internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? = try {
+        if (x == null || y == null) null else {
+            val list = windows(display.displayId)
+            val selected = list.filter { w ->
+                val region=android.graphics.Region()
+                w.getRegionInScreen(region)
+                region.contains(x.toInt(),y.toInt()) &&
+                    !(w.type==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                        w.root?.packageName?.toString()==service.packageName)
+            }.maxByOrNull { it.layer }
+            val pkg = selected?.let { it.root?.packageName?.toString() }
+            if (selected == null || selected.type!=AccessibilityWindowInfo.TYPE_APPLICATION ||
+                selected.parent!=null || pkg == null || DexTasks.isLauncher(pkg) ||
+                pkg == service.packageName || pkg == "com.android.systemui") null
+            else TargetRef(selected.id,pkg,boundsOf(selected))
+        }
+    } catch (e: Exception) { Log.w(TAG,"Strict window target unavailable",e); null }
 
     internal fun currentRef(display: DisplayBounds, ref: TargetRef): TargetRef? {
         val found = applicationWindows(windows(display.displayId)).firstOrNull { it.id == ref.id } ?: return null
@@ -70,20 +128,30 @@ class RemoteWindowActions(
     }
 
     internal fun performAtRef(display: DisplayBounds, ref: TargetRef, close: Boolean, restoreOnly: Boolean,
-                              decor: List<SystemCursorQuery.Frame>?): Boolean {
+                              decor: List<SystemCursorQuery.Frame>?, work: DexTasks.Bounds? = null): Boolean {
         val list = windows(display.displayId)
         val selected = applicationWindows(list).firstOrNull { it.id == ref.id } ?: return false
         val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
         if (ref.packageName != null && pkg != null && pkg != ref.packageName) return false
         if (close) {
             if (clickCaptionAction(selected, list, listOf("close window", "창 닫기", "닫기", "close"), listOf("close"), strict = true)) return true
-            return tapCaptionButton(display, selected, CaptionButton.CLOSE, decor, strict = true)
+            // A caption frame does not prove the button identity. No guessed close tap.
+            return false
         }
         val hints = if (restoreOnly) RESTORE_HINTS else MAX_HINTS + RESTORE_HINTS
         if (clickCaptionAction(selected, list, hints, if (restoreOnly) listOf("restore") else listOf("maximize", "restore"), strict = true)) return true
-        if (restoreOnly && !DexTasks.fillsDisplay(boundsOf(selected).let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) },
-                display.width, display.height)) return false
-        return tapCaptionButton(display, selected, CaptionButton.MAXIMIZE, decor, strict = true)
+        val b = boundsOf(selected)
+        val bounds = DexTasks.Bounds(b.left,b.top,b.right,b.bottom)
+        val full = DexTasks.Bounds(0,0,display.width,display.height)
+        val maximized = DexTasks.isMaximized(bounds,full,work)
+        // Accessibility may omit the caption in bounds; a near-full work-area window is
+        // also ambiguous without actual decoration evidence.
+        val area = work ?: full
+        val nearFull = bounds.width >= area.width-8 &&
+            bounds.height >= area.height-(captionHeightPx(display.displayId)*2).toInt()
+        if (restoreOnly && !maximized && !nearFull) return false
+        // No guessed position tap for explicit window-size actions.
+        return false
     }
 
     /** Screen bounds of the window under ([x], [y]) on [display]; see the class doc for the rule. */
@@ -211,6 +279,7 @@ class RemoteWindowActions(
         button: CaptionButton,
         decorFrames: List<SystemCursorQuery.Frame>?,
         strict: Boolean = false,
+        requireFrame: Boolean = false,
     ): Boolean {
         val bounds = boundsOf(window)
         val h = captionHeightPx(display.displayId)
@@ -232,7 +301,7 @@ class RemoteWindowActions(
                 kotlin.math.abs(it.right - bounds.right) <= h &&
                 kotlin.math.abs(it.top - bounds.top) <= h * 2 && it.right - it.left >= h * 5
         }.minByOrNull { kotlin.math.abs(it.right - bounds.right) + kotlin.math.abs(it.top - bounds.top) }
-        if (strict && frame == null && bounds.width() >= display.width - 8 && bounds.height() >= display.height - 8) {
+        if (frame == null && (requireFrame || (strict && bounds.width() >= display.width - 8 && bounds.height() >= display.height - 8))) {
             Log.w(TAG, "strict caption tap $button skipped: no matching narrow decoration frame")
             return false
         }

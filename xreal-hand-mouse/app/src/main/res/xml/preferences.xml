@@ -256,10 +256,9 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
+        <Preference android:key="remote_action_guide" android:title="@string/native_dex_guide_title"
+            android:summary="@string/fov_remote_guide" />
         <Preference android:key="aura_network_camera" android:title="Aura direct camera research" android:summary="Probe USB Ethernet video candidates (read-only; no activation)" />
-        <Preference android:key="outdoor_fx"
-            android:title="Outdoor Vision FX (Alpha)"
-            android:summary="DeX Black Lift / GPU shader mirror" />
         <SwitchPreferenceCompat
             android:key="dim_auto"
             android:defaultValue="true"
@@ -285,6 +284,31 @@
             android:title="@string/pref_dim_max"
             android:summary="@string/pref_dim_max_sum"
             android:dependency="dim_auto" />
+        <ListPreference
+            android:key="dim_window_readability"
+            android:title="작은 DeX 창 가독성 (실험)"
+            android:defaultValue="off"
+            android:entries="@array/window_readability_entries"
+            android:entryValues="@array/window_readability_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            android:key="dim_exposed_caption"
+            android:title="@string/native_dex_caption_mask_title"
+            android:defaultValue="off"
+            android:entries="@array/caption_mask_entries"
+            android:entryValues="@array/caption_mask_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            android:key="dim_window_scope"
+            android:title="가독성 적용 대상"
+            android:defaultValue="all"
+            android:entries="@array/window_readability_scope_entries"
+            android:entryValues="@array/window_readability_scope_values"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            android:key="dim_window_readability_note"
+            android:title="작은 창 가독성 안내"
+            android:summary="계조 보존은 작은 창의 소프트웨어 디밍만 제외합니다. 3/6/10%는 창 내부에만 약한 백색 블렌딩을 추가하며 진짜 암부 보정·감마가 아닙니다. 최대화 창·바탕화면·독은 제외합니다. 렌즈 차광은 변경하지 않습니다." />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/pref_cat_background">

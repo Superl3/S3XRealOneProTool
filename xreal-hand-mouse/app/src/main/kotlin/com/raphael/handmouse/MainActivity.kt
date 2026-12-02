@@ -30,6 +30,7 @@ import android.widget.ImageView
 import android.widget.PopupWindow
 import android.widget.RadioGroup
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.content.ContextCompat
@@ -73,6 +74,10 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     }
 
     private lateinit var statusText: TextView
+    private lateinit var captureStatusDetail: TextView
+    private lateinit var nativeDexStatus: TextView
+    private lateinit var btnNativeRemote: Button
+    private lateinit var btnNativeFov: Button
     private lateinit var statusDot: View
     private lateinit var accessibilityDot: View
     private lateinit var countdownText: TextView
@@ -215,6 +220,15 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         setContentView(R.layout.activity_main)
 
         statusText = findViewById(R.id.statusText)
+        captureStatusDetail = findViewById(R.id.captureStatusDetail)
+        nativeDexStatus = findViewById(R.id.nativeDexStatus)
+        btnNativeRemote = findViewById(R.id.btnNativeRemote)
+        btnNativeFov = findViewById(R.id.btnNativeFov)
+        btnNativeRemote.setOnClickListener { openNativeRemote() }
+        btnNativeFov.setOnClickListener {
+            if (HandMouseAccessibilityService.instance?.showFovSettings() != true)
+                Toast.makeText(this, R.string.native_dex_open_failed, Toast.LENGTH_LONG).show()
+        }
         statusDot = findViewById(R.id.statusDot)
         accessibilityDot = findViewById(R.id.accessibilityDot)
         countdownText = findViewById(R.id.countdownText)
@@ -348,7 +362,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             // mata e recria Activity e serviço em ordens diferentes) nunca via estado nenhum e
             // exibia o texto inicial do wizard pra sempre, parecendo "tracking morto" com o
             // pipeline saudável.
-            onStateChanged(service.state, getString(R.string.log_state_synced))
+            onStateChanged(service.state, service.stateMessage.ifBlank { getString(R.string.log_state_synced) })
         }
         setPreviewVisible(prefs.previewVisible) // aplica o estado salvo + (des)registra o listener
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
@@ -411,6 +425,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         tintDot(accessibilityDot, if (active) R.color.hm_accent else R.color.hm_error)
         // The 3 steps are instructions, not a description: shown only while there is something to do.
         accessibilitySteps.visibility = if (active) View.GONE else View.VISIBLE
+        updateNativeDexStatus()
     }
 
     /** Colore o dot oval de status (@drawable/status_dot) via backgroundTintList. */
@@ -423,7 +438,45 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             getString(R.string.dex_display_status_none)
         } else {
             val mode = display.mode
-            "Display do DeX: id=${display.displayId} \"${display.name}\" ${mode.physicalWidth}x${mode.physicalHeight}"
+            getString(R.string.native_dex_display_details, display.name,
+                mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
+        }
+        updateNativeDexStatus()
+    }
+
+    private fun updateNativeDexStatus() {
+        val display = if (::dexDisplayMonitor.isInitialized) dexDisplayMonitor.currentDexDisplay else null
+        val accessibility = HandMouseAccessibilityService.instance != null
+        val overlay = Settings.canDrawOverlays(this)
+        val shell = runCatching { rikka.shizuku.Shizuku.pingBinder() &&
+            rikka.shizuku.Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+        nativeDexStatus.setText(when {
+            display == null -> R.string.native_dex_waiting
+            !accessibility -> R.string.native_dex_accessibility_needed
+            !overlay -> R.string.native_dex_overlay_needed
+            shell -> R.string.native_dex_ready
+            else -> R.string.native_dex_ready_basic
+        })
+        btnNativeRemote.setText(when {
+            !accessibility -> R.string.native_dex_enable_accessibility
+            !overlay -> R.string.native_dex_allow_overlay
+            else -> R.string.native_dex_open_remote
+        })
+        // Permissions can be prepared before plugging in. Camera permission is not a prerequisite.
+        btnNativeRemote.isEnabled = display != null || !accessibility || !overlay
+        btnNativeFov.isEnabled = accessibility && display != null
+    }
+
+    private fun openNativeRemote() {
+        updateNativeDexStatus()
+        when {
+            HandMouseAccessibilityService.instance == null ->
+                runBestEffortIntent(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            !Settings.canDrawOverlays(this) ->
+                runBestEffortIntent(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")))
+            HandMouseAccessibilityService.instance?.showDexRemote() == true -> moveTaskToBack(true)
+            else -> Toast.makeText(this, R.string.native_dex_open_failed, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -488,7 +541,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         // texto real ([STREAMING]/[ERROR]...) que onStateChanged mantém.
         val pipelineState = EyeCaptureService.getInstance()?.state
         if (ready && (pipelineState == null || pipelineState == EyeCaptureService.PipelineState.IDLE)) {
-            statusText.text = getString(R.string.status_permissions_ready)
+            statusText.text = getString(R.string.native_camera_state, getString(R.string.status_permissions_ready))
         }
     }
 
@@ -668,7 +721,9 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     }
 
     override fun onStateChanged(state: EyeCaptureService.PipelineState, message: String) {
-        statusText.text = statusLabel(state)
+        statusText.text = getString(R.string.native_camera_state, statusLabel(state))
+        captureStatusDetail.text = if (state == EyeCaptureService.PipelineState.ERROR) message else ""
+        captureStatusDetail.visibility = if (state == EyeCaptureService.PipelineState.ERROR) View.VISIBLE else View.GONE
         appendLog(message)
         updateConnectionButtons()
 

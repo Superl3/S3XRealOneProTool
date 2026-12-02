@@ -85,7 +85,7 @@ class SettingsActivity : AppCompatActivity() {
          * assignments, ambient light, head calibration, dataset label) or warn about deleting
          * data (enhance-delete-original) or cost storage (gyro log, ~110 MB/h; also too long for
          * a tooltip, which the system cuts at three lines) stay visible. */
-        private val summaryAlwaysVisibleKeys = buttonKeys + listOf(
+        private val summaryAlwaysVisibleKeys = buttonKeys + listOf("dim_window_readability_note", "remote_action_guide",
             KEY_DIM_START_LUX, KEY_HEAD_COMP, KEY_DATASET_LABEL, KEY_ENHANCE_DELETE_ORIGINAL, KEY_REC_GYRO_LOG,
             "remote_overlay_permission",
         )
@@ -132,10 +132,6 @@ class SettingsActivity : AppCompatActivity() {
             }
             findPreference<Preference>("aura_network_camera")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), com.raphael.handmouse.capture.AuraNetworkCameraActivity::class.java))
-                true
-            }
-            findPreference<Preference>("outdoor_fx")?.setOnPreferenceClickListener {
-                startActivity(Intent(requireContext(), com.raphael.handmouse.fx.OutdoorFxActivity::class.java))
                 true
             }
             findPreference<Preference>("remote_overlay_permission")?.setOnPreferenceClickListener {
@@ -191,7 +187,6 @@ class SettingsActivity : AppCompatActivity() {
             val tiles = listOf(
                 Triple(com.raphael.handmouse.service.RecordTileService::class.java, R.string.tile_record, android.R.drawable.presence_video_online),
                 Triple(com.raphael.handmouse.service.PhotoTileService::class.java, R.string.tile_photo, android.R.drawable.ic_menu_camera),
-                Triple(com.raphael.handmouse.fx.OutdoorFxTile::class.java, R.string.tile_outdoor_fx, android.R.drawable.ic_menu_view),
             )
             fun ask(i: Int) {
                 val (cls, label, icon) = tiles.getOrNull(i) ?: return

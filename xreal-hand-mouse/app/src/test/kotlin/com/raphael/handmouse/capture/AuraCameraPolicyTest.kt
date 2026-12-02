@@ -13,6 +13,13 @@ class AuraCameraPolicyTest {
         assertFalse(AuraCameraPolicy.isPuck("Google", "Pixel"))
     }
 
+    @Test fun legacyUsbConfigurationNeverTargetsAuraOrAnUnknownProduct() {
+        assertTrue(AuraCameraPolicy.permitsLegacyCameraControl(0x3318, 0x0436))
+        assertFalse(AuraCameraPolicy.permitsLegacyCameraControl(0x3318, 0x043a))
+        assertFalse(AuraCameraPolicy.permitsLegacyCameraControl(0x3318, 0x0437))
+        assertFalse(AuraCameraPolicy.permitsLegacyCameraControl(0x1234, 0x0436))
+    }
+
     private fun iface(id: Int, cls: Int = 14, sub: Int = 2) =
         byteArrayOf(9, 4, id.toByte(), 0, 1, cls.toByte(), sub.toByte(), 0, 0)
     private fun mjpeg(index: Int) = byteArrayOf(7, 0x24, 6, index.toByte(), 1, 0, 1)

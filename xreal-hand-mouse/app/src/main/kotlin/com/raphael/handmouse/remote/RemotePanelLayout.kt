@@ -14,6 +14,19 @@ internal object RemotePanelLayout {
     private const val SETTINGS_GAP_DP = 8
 
     data class Widths(val rail: Int, val pad: Int, val settings: Int)
+    data class Heights(val pad: Int, val settings: Int)
+
+    /** A scrollable sheet must leave the touchpad and its three controls reachable. */
+    fun portrait(usableHeightDp: Int, settingsOpen: Boolean): Heights {
+        val inner = (usableHeightDp - PANEL_PADDING_DP - 8).coerceAtLeast(1)
+        val settings = if (settingsOpen) minOf(320, inner / 2,
+            (inner - 240 - SETTINGS_GAP_DP).coerceAtLeast(0)) else 0
+        val gap = if (settings > 0) SETTINGS_GAP_DP else 0
+        return Heights(minOf(288, (inner - settings - gap).coerceAtLeast(1)), settings)
+    }
+
+    fun landscapeHeightDp(usableHeightDp: Int): Int =
+        (usableHeightDp - PANEL_PADDING_DP - 8).coerceIn(1, 284)
 
     fun railWidthDp(contentWidthDp: Int): Int =
         (contentWidthDp - PAD_MIN_DP - RAIL_GAP_DP).coerceIn(RAIL_MIN_DP, RAIL_DEFAULT_DP)

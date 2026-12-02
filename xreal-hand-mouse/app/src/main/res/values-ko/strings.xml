@@ -68,7 +68,7 @@
     <string name="btn_record_stop">녹화 중지</string>
     <string name="btn_open_settings">설정</string>
     <string name="btn_open_last_recording">마지막 녹화 열기</string>
-    <string name="btn_stop_capture">연결 해제 (캡처 중지)</string>
+    <string name="btn_stop_capture">카메라 캡처 중지</string>
     <string name="notif_recording_title">● Eye 카메라 녹화 중</string>
 
     <string name="settings_title">설정</string>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_dex_title">DeX 리모컨</string>
+    <string name="native_dex_guide_title">DeX 리모컨 조작 안내</string>
+    <string name="native_dex_caption_mask_title">노출된 DeX 제목 표시줄 가리기 (실험)</string>
+    <string name="native_dex_optional_camera">카메라 캡처를 시작하지 않아도 터치패드와 공중 마우스를 사용할 수 있어요. 창 배치와 화면 조정에는 Shizuku가 필요해요.</string>
+    <string name="native_dex_waiting">아우라를 USB-C로 직결하고 Samsung DeX를 켜세요.</string>
+    <string name="native_dex_accessibility_needed">DeX 확인 · Eye Tools 접근성을 켜면 조작할 수 있어요.</string>
+    <string name="native_dex_overlay_needed">DeX 확인 · 폰 리모컨의 다른 앱 위에 표시 권한을 허용하세요.</string>
+    <string name="native_dex_ready">리모컨 준비 완료 · Shizuku 권한 확인</string>
+    <string name="native_dex_ready_basic">리모컨 준비 완료 · 창 배치와 화면 조정에는 Shizuku가 필요해요.</string>
+    <string name="native_dex_enable_accessibility">리모컨 접근성 켜기</string>
+    <string name="native_dex_allow_overlay">폰 리모컨 표시 허용</string>
+    <string name="native_dex_open_remote">리모컨 열기</string>
+    <string name="native_dex_open_fov">창 배치 · DPI / 해상도</string>
+    <string name="native_dex_open_failed">리모컨이 아직 준비되지 않았어요. DeX 연결과 권한을 확인한 뒤 다시 시도하세요.</string>
+    <string name="native_dex_display_details">%1$s · 물리 출력 %2$d × %3$d @ %4$.0f Hz</string>
+    <string name="native_camera_state">카메라: %1$s</string>
+    <string name="native_camera_idle">카메라: 대기</string>
+    <string name="dex_geometry_changed">DeX 크기·DPI·작업 영역이 변경됐어요. 현재 창 상태를 확인하고 다시 배치하세요.</string>
+    <string name="dex_window_command_timeout">창 제어 응답 시간이 지났어요. 현재 창 상태를 확인한 뒤 다시 시도하세요.</string>
+</resources>

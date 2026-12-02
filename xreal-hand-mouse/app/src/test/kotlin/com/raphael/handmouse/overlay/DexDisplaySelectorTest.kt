@@ -149,4 +149,20 @@ class DexDisplaySelectorTest {
         assertEquals(UNKNOWN, DisplayKind.fromType(null))
         assertEquals(UNKNOWN, DisplayKind.fromType(0))
     }
+
+    @Test
+    fun `desktop category cannot redirect the remote to the phone after unplug`() {
+        val phoneDesktop = phone.copy(isDesktop = true, isPresentation = true)
+        assertEquals(glasses.displayId, DexDisplaySelector.select(listOf(phoneDesktop, glasses))?.displayId)
+        assertNull(DexDisplaySelector.select(listOf(phoneDesktop)))
+        assertNull(DexDisplaySelector.select(listOf(phoneDesktop.copy(kind = UNKNOWN))))
+    }
+
+    @Test
+    fun `secondary internal and invalid ids are never remote targets`() {
+        val secondaryInternal = phone.copy(displayId = 8, isDesktop = true)
+        val invalid = glasses.copy(displayId = -1, isDesktop = true)
+        assertNull(DexDisplaySelector.select(listOf(secondaryInternal, invalid)))
+        assertEquals(glasses.displayId, DexDisplaySelector.select(listOf(secondaryInternal, invalid, glasses))?.displayId)
+    }
 }

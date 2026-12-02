@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aura_direct_camera_unavailable">Aura is connected, but this USB connection exposes no camera interface. Camera capture and hand tracking are unavailable. The DeX touchpad and air mouse can still be used. Camera initialization has stopped; retry after the USB camera interface becomes available.</string>
+    <string name="camera_usb_model_unsupported">Camera activation is not verified for this USB model. No USB configuration was changed.</string>
+    <string name="notif_capture_needs_attention">Capture needs attention. Open Eye Tools for details.</string>
+    <string name="notif_capture_open_app">Open Eye Tools</string>
+    <string name="notif_capture_stop_only">Stop camera capture</string>
+</resources>

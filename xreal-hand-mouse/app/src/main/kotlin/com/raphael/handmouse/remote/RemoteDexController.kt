@@ -11,6 +11,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
+import com.raphael.handmouse.R
 import com.raphael.handmouse.input.GestureInjector
 import com.raphael.handmouse.input.WindowController
 import com.raphael.handmouse.overlay.CursorOverlay
@@ -179,6 +180,49 @@ class RemoteDexController(
     private var windowActionPending = false
     private var windowMutationBusy = false
     private var windowMutationEpoch = 0
+    private val fovSession = FovZoneSession()
+    private var fovDisplay: DisplaySelection? = null
+    private var fovGeometry: Pair<DexTasks.Bounds,Int>? = null
+    private val captionMask = CaptionMaskController(service,cursor,
+        selection={ readabilityContext()?.first },busy={ windowOperationInProgress },
+        bridge=::shellBridge,getLayers=windows::fovLayers,getBlockers=windows::captionMaskBlockers)
+    internal fun refreshCaptionMask() = captionMask.refresh()
+    private val displayTuner = DexDisplayTuner(service,
+        target=::tuneTarget,bridge=::shellBridge,
+        otherBusy={ windowMutationBusy || windowActionPending || dragging },
+        modeInfo=::tuneModeInfo,onChanged={ refreshFovContext(); captionMask.refresh() })
+    private fun tuneTarget(): DexDisplayTuner.Target? {
+        val s=bounds() ?: return null
+        if(!isAuraDex(s)) return null
+        val usb=service.getSystemService(android.hardware.usb.UsbManager::class.java)
+        val device=usb.deviceList.values.singleOrNull { it.vendorId==0x3318 && it.productId==0x043a } ?: return null
+        val d=displayManager.getDisplay(s.displayId) ?: return null
+        return DexDisplayTuner.Target(s.displayId,device.deviceId,d.name)
+    }
+    private fun tuneModeInfo(): String {
+        val d=bounds()?.let { displayManager.getDisplay(it.displayId) } ?: return "물리 모드 확인 불가"
+        val m=d.mode
+        return "출력 모드 ${m.physicalWidth}×${m.physicalHeight} @${m.refreshRate}Hz\n지원 모드: "+
+            d.supportedModes.joinToString { "${it.physicalWidth}×${it.physicalHeight}@${it.refreshRate}" }
+    }
+    internal fun requestDexTune(preset: DexDisplayOverrides.Preset?) {
+        if(preset==null) displayTuner.inspect() else {
+            captionMask.clear()
+            cursor.setWindowReadability(emptyList(),0f,false)
+            displayTuner.start(preset)
+        }
+    }
+    internal fun keepDexTune() = displayTuner.keep()
+    internal fun undoDexTune() = displayTuner.undo()
+    internal fun showDexTuneRecovery() = displayTuner.showRecovery()
+    internal fun showRemote(): Boolean {
+        syncDisplay()
+        return selectionProvider() != null && panel.requestOpen()
+    }
+    internal fun refreshDisplayContext() {
+        refreshFovContext()
+        captionMask.refresh()
+    }
 
     /** Acts for the waiting window button without the shell's reading; dropped with the shell. */
     private var windowActionTimeout: Runnable? = null
@@ -215,7 +259,31 @@ class RemoteDexController(
 
     fun syncDisplay() {
         val selection = selectionProvider()
+        // Samsung may replace one external display directly with another without a null event.
+        // The old uinput mouse and queued keys must not survive into that new display session.
+        if (sessionDisplayId != null && selection?.displayId != sessionDisplayId) {
+            if (dragging) endDrag()
+            stopSystemMouse()
+            restoreKeyboardShowMode()
+            dropShell()
+        }
+        if (selection != fovDisplay) {
+            if (dragging) endDrag()
+            fovSession.clear()
+            restoreBounds.clear()
+            fovGeometry = null
+            fovDisplay = selection
+            windowMutationEpoch++
+            windowMutationBusy = false
+            windowActionPending = false
+            windowActionTimeout?.let(mainHandler::removeCallbacks)
+            windowActionTimeout = null
+            FovZoneUiState.update { FovZoneUiState.State(message =
+                if (it.busy) "CANCELLED · DeX 화면 변경" else "DeX 화면 변경 · 다시 조회 필요") }
+            refreshFovContext()
+        }
         if (selection?.displayId != sessionDisplayId) {
+            displayTuner.detached()
             windowMutationEpoch++
             windowMutationBusy = false
             restoreBounds.clear()
@@ -225,6 +293,7 @@ class RemoteDexController(
             // The panel goes away, so its ACTION_UP never comes: end a drag in progress here.
             if (dragging) endDrag()
             panel.hide()
+            restoreKeyboardShowMode()
             updateSystemMouse()
             dropShell()
         } else {
@@ -232,9 +301,11 @@ class RemoteDexController(
             updateSystemMouse()
         }
         updateAirMouse()
+        captionMask.refresh()
     }
 
     fun destroy() {
+        captionMask.stop()
         if (dragging) endDrag()
         stopSystemMouse()
         panel.destroy()
@@ -250,6 +321,8 @@ class RemoteDexController(
      * window action waiting on it are forgotten, so the next ones start afresh on a new bridge.
      */
     private fun dropShell() {
+        displayTuner.detached()
+        captionMask.stop()
         shell?.destroy()
         // A destroyed bridge says nothing more: its raw frames end here, so the window feeds the touchpad.
         if (rawTouchBridge != null && rawTouchBridge === shell) {
@@ -264,6 +337,10 @@ class RemoteDexController(
         windowMutationBusy = false
         windowMutationEpoch++
         restoreBounds.clear()
+        fovSession.clear()
+        fovDisplay = null
+        fovGeometry = null
+        FovZoneUiState.update { FovZoneUiState.State(message = "CANCELLED · DeX 연결 종료") }
         windowActionTimeout?.let(mainHandler::removeCallbacks)
         windowActionTimeout = null
     }
@@ -483,29 +560,34 @@ class RemoteDexController(
             return
         }
         val systemMode = useSystemCursor()
+        val selectionAtPress = selectionProvider()
+        val mutationAtPress = windowMutationEpoch
         val overlay = if (systemMode) null else cursor.cursorPosition
+        val trackedAtPress = if (systemMode) systemCursor.position(s.displayId,SYSTEM_CURSOR_MAX_AGE_MS) else null
+        val hoveredAtPress = if (systemMode) hoverPoint(s) else null
         windowActionPending = true
         var done = false
         fun act(snapshot: SystemCursorQuery.Snapshot?) {
             if (done) return
             done = true
+            // This callback may belong to a timed-out operation from before a DPI/display change.
+            // It must not clear the pending flag or watchdog of a newer button press.
+            if (selectionProvider() != selectionAtPress || mutationAtPress != windowMutationEpoch) {
+                logAction("$name dropped: display or operation changed while waiting for the shell")
+                return
+            }
             windowActionPending = false
             windowActionTimeout?.let(mainHandler::removeCallbacks)
             windowActionTimeout = null
-            if (selectionProvider()?.displayId != s.displayId) {
-                logAction("$name dropped: display changed while waiting for the shell")
-                return
-            }
             val decor = snapshot?.decorFrames
             if (!systemMode) {
                 block(overlay, "overlay", decor)
                 return
             }
-            val tracked = systemCursor.position(s.displayId, SYSTEM_CURSOR_MAX_AGE_MS)
             when {
-                tracked != null -> block(tracked, "tracked", decor)
+                trackedAtPress != null -> block(trackedAtPress, "tracked-at-press", decor)
                 snapshot?.cursor != null -> block(snapshot.cursor, "dumpsys", decor)
-                else -> block(hoverPoint(s), "hover", decor)
+                else -> block(hoveredAtPress, "hover-at-press", decor)
             }
         }
         if (!shellBridge().permissionGranted) {
@@ -759,6 +841,10 @@ class RemoteDexController(
     }
 
     override fun beginDrag(): Boolean {
+        if (windowOperationInProgress) {
+            finishPadPress("window operation in progress")
+            return false
+        }
         val s = selectionProvider()
         if (s == null) {
             logAction("beginDrag: no display")
@@ -768,6 +854,11 @@ class RemoteDexController(
         if (useSystemCursor()) {
             // A real mouse drag: the button stays down while the pointer moves.
             val sent = sendMouse(encoder.button(SystemMouseEncoder.BTN_LEFT, true), MouseSource.PAD)
+            if (!sent) {
+                finishPadPress("mouse unavailable")
+                onPointerInput(false)
+                return false
+            }
             dragSystem = true
             logAction("beginDrag system sent=$sent display=${s.displayId}")
         } else {
@@ -775,6 +866,11 @@ class RemoteDexController(
                 cursor.moveTo(it.first, it.second)
             }
             dragToken = gestures.beginDrag(x, y, s.displayId)
+            if (!gestures.isDragActive(dragToken)) {
+                finishPadPress("gesture unavailable")
+                onPointerInput(false)
+                return false
+            }
             dragSystem = false
             cursor.setPinched(true)
             logAction("beginDrag overlay at ($x, $y) token=$dragToken display=${s.displayId}" + overlayNote())
@@ -797,9 +893,8 @@ class RemoteDexController(
             val sent = sendMouse(encoder.button(SystemMouseEncoder.BTN_LEFT, false), MouseSource.PAD)
             logAction("endDrag system sent=$sent")
         } else {
-            val s = selectionProvider()
             val p = cursor.cursorPosition
-            if (dragging && s != null && p != null) gestures.endDrag(p.first, p.second, dragToken)
+            if (dragging) gestures.endDrag(dragToken)
             logAction("endDrag overlay dragging=$dragging at $p")
         }
         val wasDragging = dragging
@@ -831,29 +926,199 @@ class RemoteDexController(
 
     override fun toggleMaximize() = mutateWindow(close = false, restoreOnly = false)
 
+    override fun openFovZoneSettings(): Boolean {
+        refreshFovContext()
+        return runCatching {
+            val intent = Intent(service, FovZoneSettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
+            service.startActivity(intent, options)
+            true
+        }.getOrElse {
+            android.util.Log.e(logTag,"FOV settings launch failed",it)
+            windowFailure("FOV 설정 열기 실패: "+it.javaClass.simpleName)
+            false
+        }
+    }
+
+    override fun reapplyFovZones(): Boolean {
+        if (!FovZonePrefs.configured(service)) return openFovZoneSettings()
+        return applyFovZones(false)
+    }
+
+    /** Obtain real selected-display metrics; never create or change a display. */
+    private fun fovWorkArea(s: DisplayBounds): DexTasks.Bounds? = runCatching {
+        val display = service.getSystemService(DisplayManager::class.java).getDisplay(s.displayId)
+            ?: return@runCatching null
+        val ctx = service.createDisplayContext(display).createWindowContext(
+            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
+        val metrics = ctx.getSystemService(android.view.WindowManager::class.java).currentWindowMetrics
+        val b = metrics.bounds
+        if (b.width() != s.width || b.height() != s.height) return@runCatching null
+        val inset = metrics.windowInsets.getInsetsIgnoringVisibility(
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        val area = DexTasks.Bounds(b.left + inset.left, b.top + inset.top, b.right - inset.right, b.bottom - inset.bottom)
+        area.takeIf { it.width > 0 && it.height > 0 }
+    }.getOrNull()
+
+    private fun isAuraDex(s: DisplayBounds): Boolean = runCatching {
+        val usb = service.getSystemService(android.hardware.usb.UsbManager::class.java)
+        if (usb.deviceList.values.count { it.vendorId == 0x3318 && it.productId == 0x043a } != 1) return@runCatching false
+        val d = service.getSystemService(DisplayManager::class.java).getDisplay(s.displayId)
+            ?: return@runCatching false
+        s.displayId != Display.DEFAULT_DISPLAY &&
+            (d.name.contains("Aura", true) || d.deviceProductInfo?.name?.contains("Aura", true) == true)
+    }.getOrDefault(false)
+
+    internal val windowOperationInProgress: Boolean
+        get() = windowMutationBusy || windowActionPending || dragging || displayTuner.busy
+
+    internal fun readabilityContext(): Pair<DisplaySelection,DexTasks.Bounds>? {
+        val selection = selectionProvider() ?: return null
+        val s = bounds() ?: return null
+        if (!isAuraDex(s)) return null
+        val work = fovWorkArea(s) ?: return null
+        return selection to work
+    }
+
+    private fun fovDensity(s: DisplayBounds): Int? = runCatching {
+        val d = service.getSystemService(DisplayManager::class.java).getDisplay(s.displayId)
+            ?: return@runCatching null
+        service.createDisplayContext(d).resources.displayMetrics.densityDpi.takeIf { it > 0 }
+    }.getOrNull()
+
+    private fun refreshFovContext() {
+        val s = bounds()
+        val work = s?.takeIf(::isAuraDex)?.let(::fovWorkArea)
+        val density = s?.takeIf(::isAuraDex)?.let(::fovDensity)
+        val geometry = if (work != null && density != null) work to density else null
+        if (fovGeometry != null && fovGeometry != geometry) {
+            // DPI, dock/cutout insets and work area can change without changing pixel dimensions.
+            // Old task bounds/caption measurements cannot be restored into those new coordinates.
+            if (dragging) endDrag()
+            fovSession.clear()
+            restoreBounds.clear()
+            windowMutationEpoch++
+            windowMutationBusy = false
+            windowActionPending = false
+            windowActionTimeout?.let(mainHandler::removeCallbacks)
+            windowActionTimeout = null
+            captionMask.clear()
+            cursor.setWindowReadability(emptyList(),0f,false)
+            FovZoneUiState.update { it.copy(busy=false,taskCount=null,
+                message=service.getString(R.string.dex_geometry_changed)) }
+        }
+        fovGeometry = geometry
+        FovZoneUiState.update { old -> old.copy(work=work,
+            minimum=density?.let { FovZonePrefs.minimum(service,it) } ?: FovZones.Minimum()) }
+    }
+
+    private fun rejectFov(message: String): Boolean {
+        if (!FovZoneUiState.value.busy) FovZoneUiState.update { it.copy(message=message,busy=false) }
+        windowFailure(message)
+        return false
+    }
+
+    internal fun applyFovZones(restore: Boolean): Boolean {
+        val s = bounds() ?: return rejectFov("FOV: 외부 화면 없음")
+        if (!isAuraDex(s)) return rejectFov("FOV: Aura 물리 DeX 화면 확인 불가")
+        if (windowOperationInProgress)
+            return rejectFov("FOV: 이전 창 제어 또는 드래그 진행 중")
+        val bridge = shellBridge()
+        if (!bridge.permissionGranted) return rejectFov("FOV: "+bridge.permissionHint())
+        val work = fovWorkArea(s) ?: return rejectFov("FOV: DeX 작업 영역 확인 불가")
+        val density = fovDensity(s) ?: return rejectFov("FOV: DeX density 확인 불가")
+        val minimum = FovZonePrefs.minimum(service,density)
+        val selection = selectionProvider() ?: return rejectFov("FOV: 외부 화면 변경")
+        val geometry = work to density
+        if (fovDisplay != selection || fovGeometry != geometry) {
+            fovSession.clear()
+            restoreBounds.clear()
+            fovDisplay = selection
+            fovGeometry = geometry
+        }
+        FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,taskCount=null,
+            message=if (restore) "원래 창 위치 확인 중…" else "실제 창 수와 최소 크기 검사 중…") }
+        cursor.setWindowReadability(emptyList(),0f,false)
+        captionMask.clear()
+        windowMutationBusy = true
+        val epoch = ++windowMutationEpoch
+        fun live() = windowMutationBusy && windowMutationEpoch == epoch &&
+            selectionProvider() == selection && fovGeometry == geometry && isAuraDex(s) && bridge.permissionGranted &&
+            fovDensity(s) == density && fovWorkArea(s) == work
+        val runner = FovZoneRunner(
+            displayId = s.displayId, work = work, config = FovZonePrefs.read(service), minimum = minimum,
+            session = fovSession, ownPackage = service.packageName,
+            command = { argv, callback -> bridge.runCommandIf(argv, ::live, callback) },
+            layers = { windows.fovLayers(s.displayId, it) },
+            live = ::live, later = { delay, action -> mainHandler.postDelayed({ action() }, delay) },
+            log = { android.util.Log.i("DexFovZones", it) },
+            onTaskCount = { count -> if (windowMutationEpoch == epoch) FovZoneUiState.update { it.copy(taskCount=count) } },
+            onLearn = { learned -> if (windowMutationEpoch == epoch) {
+                val updated = FovZonePrefs.learn(service,density,learned)
+                FovZoneUiState.update { it.copy(minimum=updated) }
+            } },
+            complete = { message, changed ->
+                if (windowMutationEpoch == epoch) {
+                    // Do not keep a temporary maximize target after a new verified layout/restore.
+                    changed.forEach { restoreBounds.remove(s.displayId to it) }
+                    windowMutationBusy = false
+                    if (selectionProvider() != selection || fovDensity(s) != density || fovWorkArea(s) != work || !isAuraDex(s)) {
+                        fovSession.clear()
+                        restoreBounds.clear()
+                        fovGeometry = null
+                    }
+                    FovZoneUiState.update { it.copy(busy=false,message=message) }
+                    Toast.makeText(service, message, Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+        runner.run(restore)
+        return true
+    }
+
     override fun restoreIfMaximized() = mutateWindow(close = false, restoreOnly = true)
 
     /** Pre-maximize bounds, stored only after a verified resize, keyed by display and task. */
-    private val restoreBounds = HashMap<Pair<Int, Int>, DexTasks.Bounds>()
+    private data class SavedWindowBounds(val component: String,val bounds: DexTasks.Bounds,
+        val maximizedBounds: DexTasks.Bounds? = null)
+    private val restoreBounds = HashMap<Pair<Int, Int>, SavedWindowBounds>()
 
     private fun mutateWindow(close: Boolean, restoreOnly: Boolean) {
         val s = bounds() ?: return windowFailure("외부 화면 없음")
         val name = if (close) "closeActive" else if (restoreOnly) "restoreIfMaximized" else "toggleMaximize"
-        if (windowMutationBusy || windowActionPending) {
+        val selection = selectionProvider()
+        val work = fovWorkArea(s)
+        val full = DexTasks.Bounds(0,0,s.width,s.height)
+        if (!close && isAuraDex(s) && work == null) return windowFailure("DeX 작업 영역 확인 불가")
+        if (windowOperationInProgress) {
             windowFailure("이전 창 제어 확인 중")
             return
         }
+        cursor.setWindowReadability(emptyList(),0f,false)
+        captionMask.clear()
         windowMutationBusy = true
         val epoch = ++windowMutationEpoch
-        fun live() = windowMutationBusy && windowMutationEpoch == epoch && selectionProvider()?.displayId == s.displayId
+        fun live() = windowMutationBusy && windowMutationEpoch == epoch && selectionProvider() == selection
         fun finish(message: String? = null) {
             if (windowMutationEpoch != epoch) return
             windowMutationBusy = false
             if (message != null && selectionProvider()?.displayId == s.displayId) windowFailure(message)
         }
+        mainHandler.postDelayed({
+            if (live()) finish(service.getString(R.string.dex_window_command_timeout))
+        }, 20_000L)
         withActionCursor(s, name) { point, source, decor ->
             if (!live()) { finish(); return@withActionCursor }
-            val ref = windows.refAt(s, point?.first, point?.second)
+            if (point == null || (work != null && !work.contains(point.first,point.second))) {
+                finish("창 제어: 커서를 실제 앱 창 안에 놓으세요 (독/바탕화면 제외)")
+                return@withActionCursor
+            }
+            val ref = windows.refAt(s,point.first,point.second)
+            if (ref == null) {
+                finish("창 제어: 커서 아래 대상 앱을 확인할 수 없음")
+                return@withActionCursor
+            }
             val bridge = shellBridge()
             fun captionFallback(reason: String, task: DexTasks.Task? = null, expected: DexTasks.Bounds? = null) {
                 if (!live()) { finish(); return }
@@ -869,9 +1134,9 @@ class RemoteDexController(
                     return
                 }
                 logAction("$name caption fallback: $reason window=${target.id}")
-                if (!windows.performAtRef(s, target, close, restoreOnly, decor)) {
-                    finish("창 제어 실패: 제목 표시줄을 찾을 수 없음" +
-                        if (!bridge.permissionGranted) " (Shizuku 확인)" else "")
+                if (!windows.performAtRef(s, target, close, restoreOnly, decor, work)) {
+                    finish("창 제어 실패: 제목 표시줄 확인 불가. 추측 탭 하지 않음. " +
+                        if (!bridge.permissionGranted) bridge.permissionHint() else "")
                     return
                 }
                 mainHandler.postDelayed({
@@ -883,8 +1148,8 @@ class RemoteDexController(
                                 else DexTasks.Readback.UNKNOWN
                             logAction("$name caption readback=$result task=${task.id}")
                             if (result == DexTasks.Readback.APPLIED && !close && expected != null &&
-                                DexTasks.fillsDisplay(expected, s.width, s.height)) {
-                                restoreBounds[s.displayId to task.id] = task.bounds
+                                DexTasks.isMaximized(expected,full,work)) {
+                                restoreBounds[s.displayId to task.id] = SavedWindowBounds(task.component,task.bounds)
                             }
                             finish(if (result == DexTasks.Readback.APPLIED) null else "창 제어 결과 확인 불가: $result")
                         }
@@ -902,48 +1167,93 @@ class RemoteDexController(
             bridge.runCommand(DexTasks.LIST_COMMAND) listResult@{ code, output ->
                 if (!live()) { finish(); return@listResult }
                 val snapshot = DexTasks.snapshot(output)
-                val wb = ref?.bounds?.let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) }
+                val wb = ref.bounds.let { DexTasks.Bounds(it.left,it.top,it.right,it.bottom) }
                 val task = if (code == 0 && snapshot.completeFor(s.displayId))
-                    DexTasks.selectWindowTask(snapshot.tasks, s.displayId, point?.first, point?.second, wb, ref?.packageName) else null
+                    DexTasks.selectWindowTask(snapshot.tasks,s.displayId,point.first,point.second,wb,ref.packageName)
+                        ?.takeIf { it.bounds.contains(point.first,point.second) && it.component.substringBefore('/') == ref.packageName }
+                    else null
                 if (task == null) {
                     logAction("$name no unambiguous task display=${s.displayId} exit=$code window=$wb")
-                    captionFallback("task lookup unavailable or ambiguous")
+                    finish("창 제어: 작업 ID 매칭 실패 · 다른 창에 명령하지 않음")
                     return@listResult
                 }
-                if (restoreOnly && !DexTasks.fillsDisplay(task.bounds, s.width, s.height)) {
+                val saved = restoreBounds[s.displayId to task.id]?.takeIf { it.component==task.component }
+                val maximized = DexTasks.isMaximized(task.bounds,full,work) ||
+                    (saved?.maximizedBounds == task.bounds)
+                if (restoreOnly && !maximized) {
                     captionFallback("task not display-sized; restore caption only")
                     return@listResult
                 }
                 val key = s.displayId to task.id
-                val expected = if (close) null else DexTasks.toggleBounds(task.bounds, s.width, s.height, restoreBounds[key])
+                // Restore the predecessor's hardware-tested full-display resize for this
+                // explicit button. FOV tiling still reserves the work area.
+                val config = FovZonePrefs.read(service)
+                val top = if (!close && !maximized && isAuraDex(s) && work?.top==0 && config.clipTopCaption)
+                    minOf(config.overlapPx,SystemCursorQuery.captionHeight(task,decor.orEmpty()) ?: fovSession.caption(task) ?: 0) else 0
+                val expected = if (close) null else if (maximized)
+                    DexTasks.toggleWorkBounds(full,full,work,saved?.bounds)
+                else full.copy(top=-top)
+                val still = windows.currentRef(s,ref)
+                if (!live() || still == null || still.packageName!=ref.packageName || still.bounds!=ref.bounds) {
+                    finish("창 제어: 대상이 변경되어 중단")
+                    return@listResult
+                }
                 val command = if (expected == null) DexTasks.removeCommand(task.id) else DexTasks.resizeCommand(task.id, expected)
                 logAction("$name point=$point ($source) task=${task.id} ${task.component} ${task.bounds} -> $expected")
-                bridge.runCommand(command) commandResult@{ exit, out ->
+                bridge.runCommandIf(command, { live() && bridge.permissionGranted }) commandResult@{ exit, out ->
                     if (!live()) { finish(); return@commandResult }
                     logAction("$name command exit=$exit ${out.trim().take(240)}; verifying")
-                    if (exit == RemoteShellBridge.COMMAND_NOT_RUN) {
-                        captionFallback("shell command not run", task, expected)
+                    if (exit != 0) {
+                        finish("창 제어 명령 실패 (exit=$exit) · 자동 캡션 탭 하지 않음")
                         return@commandResult
                     }
                     fun verify(retry: Boolean) {
                         if (!live()) { finish(); return }
                         bridge.runCommand(DexTasks.LIST_COMMAND) readResult@{ readExit, readOut ->
                             if (!live()) { finish(); return@readResult }
-                            val result = if (readExit == 0) DexTasks.readback(task, expected, DexTasks.snapshot(readOut))
+                            val report = DexTasks.snapshot(readOut)
+                            var result = if (readExit == 0) DexTasks.readback(task,expected,report)
                                 else DexTasks.Readback.UNKNOWN
+                            if (!close && !maximized && readExit == 0 &&
+                                (DexTasks.readback(task,full,report)==DexTasks.Readback.APPLIED ||
+                                 (work != null && DexTasks.readback(task,work,report)==DexTasks.Readback.APPLIED))) {
+                                result = DexTasks.Readback.APPLIED
+                                logAction("$name system clamped/accepted full resize; requested top=$top")
+                            }
                             logAction("$name task=${task.id} readback=$result exit=$readExit")
                             when (result) {
                                 DexTasks.Readback.APPLIED -> {
                                     if (expected == null) restoreBounds.remove(key)
-                                    else if (DexTasks.fillsDisplay(expected, s.width, s.height)) restoreBounds[key] = task.bounds
+                                    else if (!maximized) restoreBounds[key] = SavedWindowBounds(task.component,task.bounds,
+                                        report.tasks.singleOrNull { it.id==task.id && it.displayId==s.displayId &&
+                                            it.component==task.component }?.bounds)
                                     else restoreBounds.remove(key)
                                     finish()
                                 }
                                 DexTasks.Readback.UNCHANGED -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
-                                    else captionFallback("task unchanged after command", task, expected)
+                                    else finish("창 제어 결과 미확인 · 다른 동작으로 대체하지 않음")
                                 DexTasks.Readback.UNKNOWN -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
                                     else finish("창 제어 결과 확인 불가: 작업 목록을 읽지 못함")
-                                DexTasks.Readback.OTHER_CHANGE -> finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
+                                DexTasks.Readback.OTHER_CHANGE -> {
+                                    val actual=report.tasks.singleOrNull { it.id==task.id && it.displayId==s.displayId &&
+                                        it.component==task.component && it.visible }
+                                    if(top>0 && actual!=null && report.completeFor(s.displayId) && live()) {
+                                        // A rejected offscreen maximize is not a successful fullscreen.
+                                        // Restore the same verified task, not an unrelated focused window.
+                                        bridge.runCommandIf(DexTasks.resizeCommand(task.id,task.bounds),
+                                            { live() && bridge.permissionGranted }) rollbackResult@{ rc,_ ->
+                                            if(!live()) { finish(); return@rollbackResult }
+                                            mainHandler.postDelayed({
+                                                if(!live()) { finish(); return@postDelayed }
+                                                bridge.runCommand(DexTasks.LIST_COMMAND) { q,read ->
+                                                    if(!live()) { finish(); return@runCommand }
+                                                    val ok=rc==0 && q==0 && DexTasks.readback(task,task.bounds,DexTasks.snapshot(read))==DexTasks.Readback.APPLIED
+                                                    finish(if(ok) "화면 밖 캡션 이동 제한 · 이전 창 크기 복원" else "화면 밖 이동 제한 · 원복 미확인")
+                                                }
+                                            },300L)
+                                        }
+                                    } else finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
+                                }
                             }
                         }
                     }
@@ -959,6 +1269,7 @@ class RemoteDexController(
     }
 
     override fun minimizeActive() {
+        if (windowOperationInProgress) { windowFailure("이전 창 제어 확인 중"); return }
         val s = bounds()
         if (s == null) {
             logAction("minimizeActive: no display")

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remote_action_air">Air</string>
+    <string name="remote_action_back">Back</string>
+    <string name="remote_action_window">Window</string>
+    <string name="remote_action_close">Close</string>
+    <string name="remote_action_fov">FOV / DPI</string>
+    <string name="remote_air_on_description">Air mouse on. Tap to turn off; hold then release to recenter the cursor.</string>
+    <string name="remote_air_off_description">Air mouse off. Tap to turn on; hold then release to recenter the cursor.</string>
+    <string name="remote_back_description">Tap: DeX Back. Hold then release: DeX Home.</string>
+    <string name="remote_window_description">Tap: full window / restore. Hold then release: reapply saved FOV layout.</string>
+    <string name="remote_close_description">Hold then release: close the window under the cursor. Tap: instructions.</string>
+    <string name="remote_close_hint">Hold Close until the vibration, then release. Slide away to cancel.</string>
+    <string name="remote_fov_description">Open FOV layout, resolution and DPI settings on the phone.</string>
+    <string name="remote_settings_open">Open settings: speed, sensitivity, head compensation, FOV / DPI and Close.</string>
+    <string name="remote_settings_close">Close settings</string>
+    <string name="remote_action_failed">Could not run %1$s. Check the connection and try again.</string>
+    <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = FOV</string>
+    <string name="remote_air_hold_hint">Hold Air + release = recenter</string>
+    <string name="remote_pad_menu_hint">⋯ → settings: FOV / DPI, Close</string>
+    <string name="fov_title">DeX FOV Zones</string>
+    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold + release to rearrange\n⋯ → settings: FOV / DPI, hold Close to close a window\nCorner arrows: resize the phone touchpad</string>
+    <string name="fov_layout_guide">Arrange existing DeX windows around a clear center. Set a black wallpaper in DeX for a clearer view; adjust software dimming separately. Window minimum sizes determine how many slots fit.</string>
+    <string name="fov_jump_tuning">Jump to resolution / DPI</string>
+    <string name="fov_mode_label">Clear center layout</string>
+    <string name="fov_number_range">Enter %1$d–%2$d</string>
+    <string name="fov_center_width">Clear center width (%)</string>
+    <string name="fov_center_height">Center row height (%)</string>
+    <string name="fov_caption_overlap">Maximum caption overlap (DeX px)</string>
+    <string name="fov_manual_overlap">Use manual overlap if caption frames are unavailable (may cover content)</string>
+    <string name="fov_clip_top">Move measured top captions offscreen (experimental; also used for maximizing)</string>
+    <string name="fov_clip_guide">Only measured captions may move above the display. If DeX clamps them, normal slots are verified or restored. Caption masking is available separately in dimming settings.</string>
+    <string name="fov_preview_count">Preview window count (Apply uses actual DeX windows)</string>
+    <string name="fov_window_count">%1$d windows</string>
+    <string name="fov_apply">Save and arrange windows</string>
+    <string name="fov_restore_windows">Restore original window positions for this connection</string>
+    <string name="fov_service_required">Connect the accessibility service first.</string>
+    <string name="fov_invalid_numbers">Check the number ranges.</string>
+    <string name="fov_save_close">Save layout settings and close</string>
+    <string name="fov_tuning_title">DeX resolution / DPI (experimental)</string>
+    <string name="fov_tuning_guide">Only the directly connected Aura display is changed. Try one override at a time and confirm on this phone. 1200p is a logical size, not proof of a physical output mode. A disconnect, process exit or lost permission can prevent automatic recovery.</string>
+    <string name="fov_tune_read">Read current output and overrides</string>
+    <string name="fov_tune_try">Try selected preset for 15 seconds</string>
+    <string name="fov_tune_keep">Keep change</string>
+    <string name="fov_tune_undo">Restore previous value</string>
+    <string name="fov_tune_keep_short">Keep</string>
+    <string name="fov_tune_undo_short">Undo</string>
+    <string name="fov_trial_countdown">Restores in %1$ds</string>
+    <string name="fov_overlap_estimate"> · requested height up to %1$d px with overlap</string>
+    <string name="fov_slot_estimate">%1$s: %2$d×%3$d px · %4$s:1 %5$s</string>
+    <string name="fov_landscape">landscape</string>
+    <string name="fov_portrait">portrait</string>
+    <string name="fov_last_count"> · last read: %1$d windows</string>
+    <string name="fov_reference">Example</string>
+    <string name="fov_measured">DeX</string>
+    <string name="fov_estimate_summary">%1$s %2$d×%3$d px · planning minimum %4$d×%5$d px\nCapacity %6$d%7$s (width is a conservative floor)\nPreview assumes caption overlap/clipping succeeds; it is not a device measurement.\n</string>
+    <string-array name="fov_mode_labels">
+        <item>Clear center</item>
+        <item>Clear top and center</item>
+        <item>Clear top, center and bottom</item>
+    </string-array>
+</resources>

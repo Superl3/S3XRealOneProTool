@@ -141,14 +141,32 @@ internal object DexTasks {
         return Bounds(l, t, l + w, t + h)
     }
 
+    /** Recognize legacy fullscreen as well as taskbar-preserving work-area maximize. */
+    fun isMaximized(current: Bounds, full: Bounds, work: Bounds?) =
+        near(current,full) || (work != null && near(current,work))
+
+    fun toggleWorkBounds(current: Bounds, full: Bounds, work: Bounds?, restore: Bounds?): Bounds {
+        val target = work ?: full
+        if (!isMaximized(current,full,work)) return target
+        if (restore != null && !isMaximized(restore,full,work)) return restore
+        val w = target.width * 2 / 3
+        val h = target.height * 2 / 3
+        val l = target.left + (target.width-w)/2
+        val t = target.top + (target.height-h)/2
+        return Bounds(l,t,l+w,t+h)
+    }
+
     fun resizeCommand(taskId: Int, b: Bounds) =
         arrayOf("/system/bin/sh", "-c", "am task resize $taskId ${b.left} ${b.top} ${b.right} ${b.bottom}")
+
+    /** AOSP task focus, verified on the target only by subsequent geometry/layer readback. */
+    fun focusCommand(taskId: Int) = arrayOf("/system/bin/am", "task", "focus", taskId.toString())
 
     fun removeCommand(taskId: Int) = arrayOf("/system/bin/sh", "-c", "am stack remove $taskId")
 
     internal fun isLauncher(component: String) = "launcher" in component.lowercase()
 
-    private fun near(a: Bounds, b: Bounds, slack: Int = 8) =
+    internal fun near(a: Bounds, b: Bounds, slack: Int = 8) =
         kotlin.math.abs(a.left - b.left) <= slack && kotlin.math.abs(a.top - b.top) <= slack &&
             kotlin.math.abs(a.right - b.right) <= slack && kotlin.math.abs(a.bottom - b.bottom) <= slack
 }
