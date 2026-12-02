@@ -8,7 +8,7 @@
     <string name="remote_air_on_description">Air mouse on. Tap to turn off; hold then release to recenter the cursor.</string>
     <string name="remote_air_off_description">Air mouse off. Tap to turn on; hold then release to recenter the cursor.</string>
     <string name="remote_back_description">Tap: DeX Back. Hold then release: DeX Home.</string>
-    <string name="remote_window_description">Tap: full window / restore. Hold then release: reapply saved FOV layout.</string>
+    <string name="remote_window_description">Tap: full window / restore. Hold then release: choose a Zone.</string>
     <string name="remote_close_description">Hold then release: close the window under the cursor. Tap: instructions.</string>
     <string name="remote_close_hint">Hold Close until the vibration, then release. Slide away to cancel.</string>
     <string name="remote_fov_description">Open FOV layout, resolution and DPI settings on the phone.</string>
@@ -19,8 +19,8 @@
     <string name="remote_air_hold_hint">Hold Air + release = recenter</string>
     <string name="remote_pad_menu_hint">⋯ → settings: FOV / DPI, Close</string>
     <string name="fov_title">DeX FOV Zones</string>
-    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold + release to rearrange\n⋯ → settings: FOV / DPI, hold Close to close a window\nCorner arrows: resize the phone touchpad</string>
-    <string name="fov_layout_guide">Arrange existing DeX windows around a clear center. Set a black wallpaper in DeX for a clearer view; adjust software dimming separately. Window minimum sizes determine how many slots fit.</string>
+    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold to choose Zone\nZone: select a position for the top app\n⋯ → settings: FOV / DPI, hold Close to close a window\nCorner arrows: resize the phone touchpad</string>
+    <string name="fov_layout_guide">Save a fixed Zone layout around a clear center. Pick individual windows from the phone remote. The layout does not change with the number of open apps. Minimum window sizes may reduce the available slots.</string>
     <string name="fov_jump_tuning">Jump to resolution / DPI</string>
     <string name="fov_mode_label">Clear center layout</string>
     <string name="fov_number_range">Enter %1$d–%2$d</string>
@@ -30,9 +30,9 @@
     <string name="fov_manual_overlap">Use manual overlap if caption frames are unavailable (may cover content)</string>
     <string name="fov_clip_top">Move measured top captions offscreen (experimental; also used for maximizing)</string>
     <string name="fov_clip_guide">Only measured captions may move above the display. If DeX clamps them, normal slots are verified or restored. Caption masking is available separately in dimming settings.</string>
-    <string name="fov_preview_count">Preview window count (Apply uses actual DeX windows)</string>
-    <string name="fov_window_count">%1$d windows</string>
-    <string name="fov_apply">Save and arrange windows</string>
+    <string name="fov_preview_count">Saved Zone count (limited by actual window minimums)</string>
+    <string name="fov_window_count">%1$d zones</string>
+    <string name="fov_apply">Save Zone layout only</string>
     <string name="fov_restore_windows">Restore original window positions for this connection</string>
     <string name="fov_service_required">Connect the accessibility service first.</string>
     <string name="fov_invalid_numbers">Check the number ranges.</string>

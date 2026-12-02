@@ -105,6 +105,19 @@ class RemoteWindowActions(
         }
     } catch (e: Exception) { Log.w(TAG,"Strict window target unavailable",e); null }
 
+    /** Topmost real application on the external display, independent of the cursor and phone focus. */
+    internal fun topAppRef(display: DisplayBounds): TargetRef? = try {
+        val apps = applicationWindows(windows(display.displayId)).filter { it.parent==null }
+        val candidates = apps.mapNotNull { w ->
+            val pkg = w.root?.packageName?.toString() ?: return@mapNotNull null
+            if (pkg==service.packageName || pkg=="com.android.systemui" || DexTasks.isLauncher(pkg))
+                return@mapNotNull null
+            w to TargetRef(w.id,pkg,boundsOf(w))
+        }.filter { it.second.bounds.width()>0 && it.second.bounds.height()>0 }
+        val top = candidates.maxOfOrNull { it.first.layer }
+        candidates.filter { it.first.layer==top }.singleOrNull()?.second
+    } catch (e: Exception) { Log.w(TAG,"Top DeX app unavailable",e); null }
+
     internal fun currentRef(display: DisplayBounds, ref: TargetRef): TargetRef? {
         val found = applicationWindows(windows(display.displayId)).firstOrNull { it.id == ref.id } ?: return null
         val pkg = runCatching { found.root?.packageName?.toString() }.getOrNull()

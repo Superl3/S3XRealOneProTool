@@ -493,6 +493,8 @@ class RemoteControllerOverlay(
     }
 
     private fun removePanel() {
+        actions.cancelZonePicker()
+        clearZonePickerUi()
         resetPad()
         orientationTracker.stop()
         root?.let { runCatching { wm.removeView(it) } }
@@ -591,6 +593,10 @@ class RemoteControllerOverlay(
      */
     private fun render(open: Boolean) {
         if (!Settings.canDrawOverlays(service)) return
+        if (!open && zoneMode) {
+            actions.cancelZonePicker()
+            clearZonePickerUi()
+        }
         resetPad()
         val reused = root as? RotatedFrame
         headStatusLine = null
@@ -1025,7 +1031,7 @@ class RemoteControllerOverlay(
         val heights = RemotePanelLayout.portrait(
             (usableHeight / context.resources.displayMetrics.density).toInt(), settingsOpen,
         )
-        if (settingsOpen && heights.settings > 0) {
+        if (!zoneMode && settingsOpen && heights.settings > 0) {
             panel.addView(settingsSheet(), LinearLayout.LayoutParams(width, dp(heights.settings)).apply {
                 bottomMargin = dp(8)
             })
@@ -1051,7 +1057,7 @@ class RemoteControllerOverlay(
         )
         val widths = landscapeWidthsDp()
         val width = if (padMaximized) 0 else dp(widths.pad + widths.rail + RemotePanelLayout.RAIL_GAP_DP)
-        val settings = if (settingsOpen) settingsSheet() else null
+        val settings = if (!zoneMode && settingsOpen) settingsSheet() else null
         if (settings != null && !prefs.oneHandLeft) {
             panel.addView(settings, LinearLayout.LayoutParams(dp(widths.settings), height).apply { rightMargin = dp(8) })
         }
@@ -1069,11 +1075,13 @@ class RemoteControllerOverlay(
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         val railWidth = dp(railDp)
         val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
-        val rail = actionRail(airButton(), backButton(), maximizeWindowButton())
+        val rail = if (zoneMode) actionRail(zoneButton())
+            else actionRail(airButton(), backButton(), maximizeWindowButton(), zoneButton())
         if (prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             rightMargin = gap
         })
-        addView(touchpadWithCorner(), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        addView(if(zoneMode) zonePad() else touchpadWithCorner(),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         if (!prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             leftMargin = gap
         })
@@ -1450,9 +1458,147 @@ class RemoteControllerOverlay(
     private fun maximizeWindowButton(): View =
         railButton(R.drawable.ic_remote_window_size, context.getString(R.string.remote_action_window),
             context.getString(R.string.remote_window_description),
-            { actions.toggleMaximize() }) { actions.reapplyFovZones() }
+            { actions.toggleMaximize() }) { toggleZonePicker() }
 
-    /** Consistent vector + short label. No extra rail buttons. */
+    private var zoneMode=false
+    private var zoneMoving=false
+    private var zonePreview: RemoteZonePreview?=null
+    private var zoneGeneration=0
+
+    private fun clearZonePickerUi() {
+        zoneGeneration++
+        zoneMode=false
+        zoneMoving=false
+        zonePreview=null
+    }
+
+    private fun toggleZonePicker(): Boolean {
+        if(zoneMoving) return false
+        if(zoneMode) {
+            actions.cancelZonePicker()
+            clearZonePickerUi()
+            requestRender()
+            return true
+        }
+        // No old gesture, raw frame or held mouse button may reach the map.
+        resetPad()
+        actions.endDrag()
+        settingsOpen=false
+        zoneMode=true
+        zoneMoving=false
+        zonePreview=null
+        val token=++zoneGeneration
+        val ok=actions.beginZonePicker(
+            preview={ data ->
+                if(zoneMode && zoneGeneration==token) { zonePreview=data; requestRender() }
+            },
+            closed={
+                if(zoneGeneration==token) {
+                    clearZonePickerUi()
+                    mainHandler.post { requestRender() }
+                }
+            })
+        if(!ok) clearZonePickerUi()
+        requestRender()
+        return ok
+    }
+
+    private fun zoneButton(): View = railButton(R.drawable.ic_remote_zone,
+        context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
+        context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
+        { toggleZonePicker() }).apply {
+            if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
+            isEnabled=!zoneMoving
+        }
+
+    private fun zonePad(): View = LinearLayout(context).apply {
+        orientation=LinearLayout.VERTICAL
+        background=rounded(Color.rgb(12,14,17),16f)
+        setPadding(dp(5),dp(5),dp(5),dp(5))
+        val preview=zonePreview
+        addView(TextView(context).apply {
+            text=when {
+                zoneMoving -> context.getString(R.string.zone_moving)
+                preview==null -> context.getString(R.string.zone_loading)
+                else -> context.getString(R.string.zone_target,preview.target)
+            }
+            textSize=12f
+            gravity=Gravity.CENTER
+            setTextColor(Color.WHITE)
+            maxLines=2
+            ellipsize=TextUtils.TruncateAt.END
+        },LinearLayout.LayoutParams(-1,-2))
+        if(preview!=null && !zoneMoving) {
+            // Normalized DeX work-area coordinates: preserve the actual positions, rows and
+            // reserved center. The phone map fills the available pad rather than using a fixed grid.
+            val map=object: android.view.ViewGroup(context) {
+                private fun edges(i: Int,w: Int,h: Int): IntArray {
+                    val cell=preview.cells[i]
+                    return intArrayOf((cell.left*w).roundToInt(),(cell.top*h).roundToInt(),
+                        (cell.right*w).roundToInt(),(cell.bottom*h).roundToInt())
+                }
+                override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
+                    val w=View.MeasureSpec.getSize(widthMeasureSpec)
+                    val h=View.MeasureSpec.getSize(heightMeasureSpec)
+                    setMeasuredDimension(w,h)
+                    for(i in 0 until childCount) {
+                        val e=edges(i,w,h)
+                        getChildAt(i).measure(View.MeasureSpec.makeMeasureSpec((e[2]-e[0]-dp(2)).coerceAtLeast(0),View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec((e[3]-e[1]-dp(2)).coerceAtLeast(0),View.MeasureSpec.EXACTLY))
+                    }
+                }
+                override fun onLayout(changed: Boolean,l: Int,t: Int,r: Int,b: Int) {
+                    for(i in 0 until childCount) {
+                        val e=edges(i,r-l,b-t)
+                        val child=getChildAt(i)
+                        child.layout(e[0],e[1],e[0]+child.measuredWidth,e[1]+child.measuredHeight)
+                    }
+                }
+            }.apply {
+                layoutDirection=View.LAYOUT_DIRECTION_LTR
+                preview.cells.forEach { cell ->
+                    val label=cell.occupant ?: context.getString(R.string.zone_empty)
+                    val button=TextView(context).apply {
+                        text=cell.index.toString()+"\n"+label
+                        gravity=Gravity.CENTER
+                        textSize=12f
+                        maxLines=3
+                        ellipsize=TextUtils.TruncateAt.END
+                        setTextColor(Color.WHITE)
+                        background=rounded(when {
+                            cell.selected -> Color.rgb(43,116,87)
+                            !cell.enabled -> Color.rgb(70,51,54)
+                            cell.occupant!=null -> Color.rgb(48,72,96)
+                            else -> Color.rgb(39,45,51)
+                        },8f)
+                        contentDescription=context.getString(R.string.zone_cell_description,cell.index,label)
+                        isEnabled=cell.enabled
+                    }
+                    releaseAction(button,cell.key,{
+                        if(zoneMode && !zoneMoving && zonePreview===preview) {
+                            zoneMoving=true
+                            if(actions.chooseZone(cell.key)) {
+                                button.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                requestRender()
+                            } else if(zoneMode) { zoneMoving=false; requestRender() }
+                        }
+                    })
+                    addView(button)
+                }
+            }
+            addView(map,LinearLayout.LayoutParams(-1,0,1f))
+        } else {
+            addView(View(context),LinearLayout.LayoutParams(-1,0,1f))
+        }
+        addView(TextView(context).apply {
+            text=context.getString(R.string.zone_hint)
+            textSize=10f
+            gravity=Gravity.CENTER
+            setTextColor(Color.LTGRAY)
+        },LinearLayout.LayoutParams(-1,-2))
+    }
+
+    /** Consistent vector + short label. */
     private fun railButton(icon: Int, label: String, description: String,
                            tap: () -> Unit, recoverFilterTap: Boolean = false,
                            hold: (() -> Boolean)? = null): TextView = textButton(label).apply {

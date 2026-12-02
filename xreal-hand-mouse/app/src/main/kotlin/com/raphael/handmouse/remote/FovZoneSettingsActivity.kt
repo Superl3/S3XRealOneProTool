@@ -60,8 +60,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         if (::status.isInitialized) {
             status.text = state.message
             val count = state.taskCount
-            if (count != null && count != lastCount && count in 1..8) previewCount.setSelection(count - 1)
-            lastCount = count
+            lastCount = count // report only; never replace the user's fixed zone count
             tuneListener(DexTuneUiState.value)
         }
     }
@@ -164,12 +163,14 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         previewCount = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
                 (1..8).map { getString(R.string.fov_window_count, it) })
-            setSelection(savedInstanceState?.getInt("previewCount", 3) ?: 3)
+            setSelection(savedInstanceState?.getInt("previewCount", FovZonePrefs.manualCount(this@FovZoneSettingsActivity)-1)
+                ?: (FovZonePrefs.manualCount(this@FovZoneSettingsActivity)-1))
             contentDescription = getString(R.string.fov_preview_count)
             minimumHeight = dp(48)
         }
         lastCount = savedInstanceState?.getInt("lastCount", -1)?.takeIf { it >= 0 }
         body.addView(previewCount)
+        configControls += previewCount
         preview = object : View(this) {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(canvas: Canvas) {
@@ -177,7 +178,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 canvas.drawColor(Color.BLACK)
                 val state = FovZoneUiState.value
                 val work = state.work ?: DexTasks.Bounds(0, 0, 1920, 1024)
-                val layout = FovZones.layout(work, cfg, previewCount.selectedItemPosition + 1, state.minimum)
+                val layout = ManualZonePlan.layout(work, cfg, previewCount.selectedItemPosition + 1, state.minimum)
                 val clear = FovZones.clearArea(work, cfg)
                 val scale = minOf(this.width.toFloat() / work.width, this.height.toFloat() / work.height)
                 canvas.save()
@@ -187,15 +188,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                     val b = slot.content
                     p.color = Color.rgb(42, 76, 105)
                     canvas.drawRect(b.left * scale + 2, b.top * scale + 2, b.right * scale - 2, b.bottom * scale - 2, p)
-                    val above = layout.slots.any { it.column == slot.column && it.content.bottom == b.top &&
-                        it.content.left == b.left && it.content.right == b.right }
-                    val estimatedCaption = (60f * state.minimum.height / 456).toInt().coerceIn(12, 120)
-                    val hidden = if (above || (cfg.clipTopCaption && work.top == 0 && b.top == 0))
-                        minOf(cfg.overlapPx, estimatedCaption) else 0
-                    p.color = Color.rgb(112, 144, 167)
-                    val exposed = estimatedCaption - hidden
-                    if (exposed > 0) canvas.drawRect(b.left * scale + 2, b.top * scale + 2, b.right * scale - 2,
-                        minOf(b.bottom, b.top + exposed) * scale, p)
+                    // Manual moves use the exact slot, without negative or overlapping bounds.
                     p.color = Color.WHITE
                     p.textAlign = Paint.Align.CENTER
                     p.textSize = 12 * resources.displayMetrics.scaledDensity
@@ -227,11 +220,8 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 hideKeyboard()
                 val cfg = config()
                 if (cfg == null) { status.setText(R.string.fov_invalid_numbers); return@setOnClickListener }
-                FovZonePrefs.save(this@FovZoneSettingsActivity, cfg)
-                val service = HandMouseAccessibilityService.instance
-                if (service == null) FovZoneUiState.update {
-                    it.copy(message = getString(R.string.fov_service_required), busy = false)
-                } else service.requestFovZones(false)
+                FovZonePrefs.save(this@FovZoneSettingsActivity, cfg, previewCount.selectedItemPosition+1)
+                status.setText(R.string.zone_saved)
             }
         }
         body.addView(applyButton)
@@ -285,7 +275,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             setOnClickListener {
                 val cfg = config()
                 if (cfg == null) status.setText(R.string.fov_invalid_numbers)
-                else { FovZonePrefs.save(this@FovZoneSettingsActivity, cfg); finish() }
+                else { FovZonePrefs.save(this@FovZoneSettingsActivity, cfg, previewCount.selectedItemPosition+1); finish() }
             }
         }
         body.addView(saveButton)
@@ -380,16 +370,12 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         if (cfg == null) { estimate.setText(R.string.fov_invalid_numbers); return }
         val state = FovZoneUiState.value
         val work = state.work ?: DexTasks.Bounds(0, 0, 1920, 1024)
-        val layout = FovZones.layout(work, cfg, previewCount.selectedItemPosition + 1, state.minimum)
+        val layout = ManualZonePlan.layout(work, cfg, previewCount.selectedItemPosition + 1, state.minimum)
         val lines = layout.slots.map { s ->
             val b = s.content
             val ratio = String.format(java.util.Locale.US, "%.2f", s.ratio)
-            val above = layout.slots.any { it.column == s.column && it.content.bottom == b.top }
-            val potential = if (above || (cfg.clipTopCaption && work.top == 0 && b.top == 0))
-                minOf(cfg.overlapPx, b.height / 3) else 0
-            val extra = if (potential > 0) getString(R.string.fov_overlap_estimate, b.height + potential) else ""
             getString(R.string.fov_slot_estimate, s.cell, b.width, b.height, ratio,
-                getString(if (s.landscape) R.string.fov_landscape else R.string.fov_portrait)) + extra
+                getString(if (s.landscape) R.string.fov_landscape else R.string.fov_portrait))
         }
         val actualCount = state.taskCount?.let { getString(R.string.fov_last_count, it) }.orEmpty()
         val source = getString(if (state.work == null) R.string.fov_reference else R.string.fov_measured)

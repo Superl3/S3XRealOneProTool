@@ -181,6 +181,17 @@ class RemoteDexController(
     private var windowMutationBusy = false
     private var windowMutationEpoch = 0
     private val fovSession = FovZoneSession()
+    private class ZonePicker(
+        val epoch: Int, val display: DisplaySelection, val work: DexTasks.Bounds,
+        val density: Int, val config: FovZones.Config, val count: Int,
+        val minimum: FovZones.Minimum, val slots: List<FovZones.Slot>,
+        val closed: ()->Unit,
+    ) {
+        var tasks: List<DexTasks.Task> = emptyList()
+        var source: DexTasks.Task? = null
+        var moving = false
+    }
+    private var zonePicker: ZonePicker? = null
     private var fovDisplay: DisplaySelection? = null
     private var fovGeometry: Pair<DexTasks.Bounds,Int>? = null
     private val captionMask = CaptionMaskController(service,cursor,
@@ -268,6 +279,7 @@ class RemoteDexController(
             dropShell()
         }
         if (selection != fovDisplay) {
+            cancelZonePicker()
             if (dragging) endDrag()
             fovSession.clear()
             restoreBounds.clear()
@@ -321,6 +333,7 @@ class RemoteDexController(
      * window action waiting on it are forgotten, so the next ones start afresh on a new bridge.
      */
     private fun dropShell() {
+        cancelZonePicker()
         displayTuner.detached()
         captionMask.stop()
         shell?.destroy()
@@ -373,6 +386,7 @@ class RemoteDexController(
     }
 
     override fun movePointer(dx: Float, dy: Float) {
+        if (zonePicker != null) return
         // The finger takes over: a recenter still correcting would pull the cursor back.
         recenterGeneration++
         moveCursorBy(dx, dy, fromAir = false)
@@ -413,6 +427,7 @@ class RemoteDexController(
      * display. A held drag follows either way.
      */
     override fun recenter() {
+        if (zonePicker != null) return
         val s = selectionProvider()
         if (s == null) {
             logAction("recenter: no display")
@@ -643,6 +658,7 @@ class RemoteDexController(
 
     override fun setPanelExpanded(expanded: Boolean) {
         panelExpanded = expanded
+        if (!expanded) cancelZonePicker()
         updateAirMouse()
         updateRawTouches()
     }
@@ -658,7 +674,7 @@ class RemoteDexController(
      * cancelled), because an unsubscribed bridge calls nothing more.
      */
     private fun updateRawTouches() {
-        val wanted = panelExpanded && prefs.systemCursor && selectionProvider() != null
+        val wanted = zonePicker == null && panelExpanded && prefs.systemCursor && selectionProvider() != null
         val bridge = if (wanted) shellBridge() else null
         if (bridge === rawTouchBridge) return
         rawTouchBridge?.unsubscribeTouches()
@@ -750,7 +766,7 @@ class RemoteDexController(
      * and stops with it.
      */
     private fun updateAirMouse() {
-        val wanted = prefs.airMouse && panelExpanded && selectionProvider() != null
+        val wanted = zonePicker == null && prefs.airMouse && panelExpanded && selectionProvider() != null
         if (!wanted) {
             airMouse.stop()
             stopHeadMotion()
@@ -818,6 +834,7 @@ class RemoteDexController(
     }
 
     override fun tap() {
+        if (zonePicker != null) return
         // The click lands where the press began: the air motion the press held is dropped, and the
         // air mouse stays still through the lift.
         if (finishPadPress("tap") != null) airMouse.freezeUntil(SystemClock.uptimeMillis() + AIR_RELEASE_FREEZE_MS)
@@ -993,6 +1010,7 @@ class RemoteDexController(
         val density = s?.takeIf(::isAuraDex)?.let(::fovDensity)
         val geometry = if (work != null && density != null) work to density else null
         if (fovGeometry != null && fovGeometry != geometry) {
+            cancelZonePicker()
             // DPI, dock/cutout insets and work area can change without changing pixel dimensions.
             // Old task bounds/caption measurements cannot be restored into those new coordinates.
             if (dragging) endDrag()
@@ -1074,6 +1092,134 @@ class RemoteDexController(
             },
         )
         runner.run(restore)
+        return true
+    }
+
+    private fun zoneLive(z: ZonePicker): Boolean {
+        val s=bounds() ?: return false
+        return zonePicker===z && windowMutationBusy && windowMutationEpoch==z.epoch &&
+            selectionProvider()==z.display && isAuraDex(s) && shellBridge().permissionGranted &&
+            fovWorkArea(s)==z.work && fovDensity(s)==z.density &&
+            FovZonePrefs.read(service)==z.config && FovZonePrefs.manualCount(service)==z.count
+    }
+
+    private fun zoneLabel(task: DexTasks.Task): String {
+        val pkg=task.component.substringBefore('/')
+        return runCatching {
+            val pm=service.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+    }
+
+    private fun closeZone(z: ZonePicker, message: String?, changed: Set<Int> = emptySet()) {
+        if(zonePicker!==z) return
+        zonePicker=null
+        if(windowMutationEpoch==z.epoch) {
+            windowMutationBusy=false
+            changed.forEach { restoreBounds.remove(z.display.displayId to it) }
+            FovZoneUiState.update { it.copy(busy=false,message=message ?: service.getString(R.string.zone_cancelled)) }
+        }
+        updateAirMouse()
+        updateRawTouches()
+        z.closed()
+        if(message!=null) Toast.makeText(service,message,Toast.LENGTH_LONG).show()
+    }
+
+    override fun cancelZonePicker() {
+        val z=zonePicker ?: return
+        closeZone(z,if(z.moving) service.getString(R.string.zone_interrupted) else null)
+    }
+
+    override fun beginZonePicker(preview: (RemoteZonePreview)->Unit, closed: ()->Unit): Boolean {
+        if(zonePicker!=null) return false
+        val s=bounds() ?: return rejectFov(service.getString(R.string.zone_unavailable))
+        val selection=selectionProvider() ?: return rejectFov(service.getString(R.string.zone_unavailable))
+        if(!isAuraDex(s)) return rejectFov(service.getString(R.string.zone_unavailable))
+        if(dragging) endDrag()
+        if(windowOperationInProgress) return rejectFov(service.getString(R.string.zone_busy))
+        val bridge=shellBridge()
+        if(!bridge.permissionGranted) return rejectFov(bridge.permissionHint())
+        val work=fovWorkArea(s) ?: return rejectFov(service.getString(R.string.zone_unavailable))
+        val density=fovDensity(s) ?: return rejectFov(service.getString(R.string.zone_unavailable))
+        val config=FovZonePrefs.read(service)
+        val count=FovZonePrefs.manualCount(service)
+        val minimum=FovZonePrefs.minimum(service,density)
+        val layout=runCatching { ManualZonePlan.layout(work,config,count,minimum) }.getOrNull()
+        if(layout==null || !layout.feasible) return rejectFov(service.getString(R.string.zone_no_slots))
+        val target=windows.topAppRef(s) ?: return rejectFov(service.getString(R.string.zone_no_target))
+        if(fovDisplay!=selection || fovGeometry!=(work to density)) {
+            fovSession.clear()
+            restoreBounds.clear()
+            fovDisplay=selection
+            fovGeometry=work to density
+        }
+        cursor.setWindowReadability(emptyList(),0f,false)
+        captionMask.clear()
+        recenterGeneration++
+        finishPadPress("zone picker")
+        windowMutationBusy=true
+        val z=ZonePicker(++windowMutationEpoch,selection,work,density,config,count,minimum,layout.slots,closed)
+        zonePicker=z
+        FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,message=service.getString(R.string.zone_loading)) }
+        updateAirMouse()
+        updateRawTouches()
+        mainHandler.postDelayed({
+            if(zonePicker===z && z.source==null) closeZone(z,service.getString(R.string.zone_unavailable))
+        },8_000L)
+        bridge.runCommandIf(DexTasks.LIST_COMMAND,{ zoneLive(z) }) result@{ code,out ->
+            if(zonePicker!==z) return@result
+            if(!zoneLive(z)) { closeZone(z,service.getString(R.string.zone_unavailable)); return@result }
+            val snap=DexTasks.snapshot(out)
+            val tasks=ManualZonePlan.apps(snap,s.displayId,service.packageName)
+            val currentRef=windows.currentRef(s,target)
+            val wb=target.bounds.let { DexTasks.Bounds(it.left,it.top,it.right,it.bottom) }
+            val source=if(code==0 && snap.completeFor(s.displayId) && currentRef?.packageName==target.packageName &&
+                currentRef?.bounds==target.bounds && tasks.distinctBy { it.id }.size==tasks.size)
+                DexTasks.selectWindowTask(tasks,s.displayId,null,null,wb,target.packageName)
+            else null
+            if(source==null) { closeZone(z,service.getString(R.string.zone_no_target)); return@result }
+            z.tasks=tasks
+            z.source=source
+            val states=ManualZonePlan.states(z.slots,tasks)
+            val cells=states.mapIndexed { index,st ->
+                val b=st.slot.content
+                val occupant=st.occupants.singleOrNull()
+                RemoteZonePreview.Cell(st.slot.cell,index+1,
+                    (b.left-work.left).toFloat()/work.width,(b.top-work.top).toFloat()/work.height,
+                    (b.right-work.left).toFloat()/work.width,(b.bottom-work.top).toFloat()/work.height,
+                    if(st.occupants.size>1) service.getString(R.string.zone_ambiguous)
+                        else occupant?.let(::zoneLabel),
+                    occupant==source,ManualZonePlan.plan(work,minimum,z.slots,tasks,source,st.slot.cell)!=null)
+            }
+            preview(RemoteZonePreview(zoneLabel(source),cells))
+            mainHandler.postDelayed({
+                if(zonePicker===z && !z.moving) closeZone(z,service.getString(R.string.zone_cancelled))
+            },45_000L)
+        }
+        return true
+    }
+
+    override fun chooseZone(key: String): Boolean {
+        val z=zonePicker ?: return false
+        val source=z.source ?: return false
+        if(z.moving) return false
+        if(!zoneLive(z)) { closeZone(z,service.getString(R.string.zone_unavailable)); return false }
+        val plan=ManualZonePlan.plan(z.work,z.minimum,z.slots,z.tasks,source,key) ?: return false
+        z.moving=true
+        val bridge=shellBridge()
+        val runner=ManualZoneTransaction(z.display.displayId,service.packageName,z.tasks,plan,fovSession,
+            command={ args,cb -> bridge.runCommandIf(args,{ zoneLive(z) },cb) },
+            live={ zoneLive(z) },later={ ms,action -> mainHandler.postDelayed({ action() },ms) },
+            log={ android.util.Log.i("DexManualZone",it) },
+            complete={ status,changed ->
+                val message=if(status.endsWith("BOUNDS_VERIFIED")) service.getString(R.string.zone_done,status.substringBefore(" ·"))
+                    else service.getString(R.string.zone_result,status)
+                closeZone(z,message,changed)
+            })
+        mainHandler.postDelayed({
+            if(zonePicker===z) closeZone(z,service.getString(R.string.zone_interrupted),plan.moves.map { it.task.id }.toSet())
+        },55_000L)
+        runner.run()
         return true
     }
 

@@ -46,6 +46,11 @@ interface RemoteActions {
     fun reapplyFovZones(): Boolean = false
     fun openFovZoneSettings(): Boolean = false
 
+    /** One-shot manual picker. Callbacks run on the main thread. */
+    fun beginZonePicker(preview: (RemoteZonePreview)->Unit, closed: ()->Unit): Boolean = false
+    fun chooseZone(key: String): Boolean = false
+    fun cancelZonePicker() {}
+
     /**
      * Restores the window under the DeX cursor (the active window if none) to its size before it
      * was maximized, but only when it fills the DeX display now; any other window is left alone

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="zone_button">Zone</string>
+    <string name="zone_cancel_short">Cancel</string>
+    <string name="zone_description">Choose a Zone for the topmost DeX app</string>
+    <string name="zone_cancel_description">Cancel Zone selection</string>
+    <string name="zone_loading">Finding the top DeX app…</string>
+    <string name="zone_moving">Moving window and checking bounds…</string>
+    <string name="zone_target">Move: %1$s</string>
+    <string name="zone_empty">Empty</string>
+    <string name="zone_ambiguous">Multiple windows</string>
+    <string name="zone_cell_description">Zone %1$d: %2$s</string>
+    <string name="zone_hint">Tap a position · occupied zones swap</string>
+    <string name="zone_cancelled">Zone selection cancelled</string>
+    <string name="zone_unavailable">Zone: verified Aura display or task list unavailable</string>
+    <string name="zone_busy">Zone: another window or display operation is running</string>
+    <string name="zone_no_slots">Zone: no slot fits the actual minimum window size. Adjust Zone or DPI settings.</string>
+    <string name="zone_no_target">Zone: cannot identify a unique top DeX app</string>
+    <string name="zone_interrupted">Zone interrupted. Check window positions; use Restore if needed.</string>
+    <string name="zone_done">Zone: %1$s · window bounds verified</string>
+    <string name="zone_result">Zone: %1$s</string>
+    <string name="zone_saved">Zone layout saved. No windows moved.</string>
+</resources>

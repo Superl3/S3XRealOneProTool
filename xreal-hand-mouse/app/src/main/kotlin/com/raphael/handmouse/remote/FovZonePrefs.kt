@@ -5,6 +5,7 @@ import android.content.Context
 internal object FovZonePrefs {
     private fun prefs(c: Context) = c.getSharedPreferences("dex_fov_zones", Context.MODE_PRIVATE)
     fun configured(c: Context) = prefs(c).getBoolean("configured", false)
+    fun manualCount(c: Context) = prefs(c).getInt("manual_zone_count",4).coerceIn(1,8)
     fun minimum(c: Context, densityDpi: Int): FovZones.Minimum {
         val base = FovZones.Minimum.forDensity(densityDpi)
         val p = prefs(c)
@@ -29,11 +30,12 @@ internal object FovZonePrefs {
             clipTopCaption = p.getBoolean("clip_top_caption",false),
         )
     }
-    fun save(c: Context, v: FovZones.Config) {
+    fun save(c: Context, v: FovZones.Config, zoneCount: Int = manualCount(c)) {
         require(v.valid())
         prefs(c).edit().putString("mode",v.mode.name).putInt("center_width",v.centerWidth)
             .putInt("center_height",v.centerHeight).putInt("overlap_px",v.overlapPx)
             .putBoolean("manual_overlap",v.manualOverlap).putBoolean("clip_top_caption",v.clipTopCaption)
+            .putInt("manual_zone_count",zoneCount.coerceIn(1,8))
             .putBoolean("configured",true).apply()
     }
 }
