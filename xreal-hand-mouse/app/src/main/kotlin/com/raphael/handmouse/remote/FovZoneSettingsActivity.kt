@@ -47,6 +47,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private lateinit var tuneStatus: TextView
     private lateinit var tuneRead: Button
     private lateinit var tuneTry: Button
+    private lateinit var tuneTry1200: Button
     private lateinit var tuneKeep: Button
     private lateinit var tuneUndo: Button
     private lateinit var trialActions: LinearLayout
@@ -261,14 +262,14 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             setText(R.string.remote_action_zones)
             setOnClickListener { showSection(tuning = false) }
         })
+        val otherPresets = DexDisplayOverrides.Preset.entries.filterNot { it == DexDisplayOverrides.Preset.SIZE_1200 }
         tuneChoice = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
-                DexDisplayOverrides.Preset.values().map { getString(it.labelRes) })
+                otherPresets.map { getString(it.labelRes) })
             setSelection(savedInstanceState?.getInt("tunePreset", 0) ?: 0)
             contentDescription = getString(R.string.fov_tuning_title)
             minimumHeight = dp(48)
         }
-        tuningSection.addView(tuneChoice)
         fun tuneButton(label: Int, action: (HandMouseAccessibilityService) -> Unit): Button = Button(this).apply {
             setText(label)
             minHeight = dp(48)
@@ -278,9 +279,12 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 if (svc == null) tuneStatus.setText(R.string.fov_service_required) else action(svc)
             }
         }
+        tuneTry1200 = tuneButton(R.string.fov_tune_try_1200) {
+            it.requestDexTune(DexDisplayOverrides.Preset.SIZE_1200)
+        }
         tuneRead = tuneButton(R.string.fov_tune_read) { it.requestDexTune(null) }
         tuneTry = tuneButton(R.string.fov_tune_try) {
-            val preset = DexDisplayOverrides.Preset.values().getOrNull(tuneChoice.selectedItemPosition)
+            val preset = otherPresets.getOrNull(tuneChoice.selectedItemPosition)
             if (preset != null) it.requestDexTune(preset)
         }
         tuneKeep = tuneButton(R.string.fov_tune_keep) { it.keepDexTune() }
@@ -289,8 +293,10 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         tuneKeep.setText(R.string.fov_tune_keep_short)
         tuneUndo.contentDescription = getString(R.string.fov_tune_undo)
         tuneUndo.setText(R.string.fov_tune_undo_short)
-        tuningSection.addView(tuneRead)
+        tuningSection.addView(tuneTry1200)
+        tuningSection.addView(tuneChoice)
         tuningSection.addView(tuneTry)
+        tuningSection.addView(tuneRead)
         tuneStatus = TextView(this).apply { setTextIsSelectable(true) }
         tuningSection.addView(tuneStatus)
         saveButton = Button(this).apply {
@@ -430,6 +436,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             restoreButton.isEnabled = free
             tuneRead.isEnabled = free
             tuneTry.isEnabled = free
+            tuneTry1200.isEnabled = free
             tuneChoice.isEnabled = free
         }
         preview.invalidate()

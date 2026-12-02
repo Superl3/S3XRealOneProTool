@@ -19,9 +19,9 @@
     <string name="remote_action_failed">Could not run %1$s. Check the connection and try again.</string>
     <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = Zone</string>
     <string name="remote_air_hold_hint">Hold Air + release = recenter</string>
-    <string name="remote_pad_menu_hint">⋯ → settings: Zone layout, Resolution / DPI</string>
+    <string name="remote_pad_menu_hint">DeX settings: DeX button or ⋯ → Settings</string>
     <string name="fov_title">DeX FOV Zones</string>
-    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold to choose Zone\nZone: select a position for the top app\n⋯ → settings: FOV / DPI, hold Close to close a window\nCorner arrows: resize the phone touchpad</string>
+    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold to choose Zone\nZone: select a position for the top app\nDeX: open Zone layout and Resolution / DPI\nCorner arrows: resize the phone touchpad</string>
     <string name="fov_layout_guide">Save a fixed Zone layout around a clear center. Pick individual windows from the phone remote. The layout does not change with the number of open apps. Minimum window sizes may reduce the available slots.</string>
     <string name="fov_mode_label">Clear center layout</string>
     <string name="fov_number_range">Enter %1$d–%2$d</string>
@@ -42,6 +42,7 @@
     <string name="fov_tuning_guide">Only the directly connected Aura display is changed. Try one override at a time and confirm on this phone. 1200p is a logical size, not proof of a physical output mode. A disconnect, process exit or lost permission can prevent automatic recovery.</string>
     <string name="fov_tune_read">Read current output and overrides</string>
     <string name="fov_tune_try">Try selected preset for 15 seconds</string>
+    <string name="fov_tune_try_1200">Try 1920×1200 logical size for 15 seconds</string>
     <string name="fov_tune_keep">Keep change</string>
     <string name="fov_tune_undo">Restore previous value</string>
     <string name="fov_tune_keep_short">Keep</string>

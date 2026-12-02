@@ -1171,6 +1171,16 @@ class RemoteControllerOverlay(
             marginStart = dp(margin)
         })
         overlays += more
+        val dexSettings = settingsButton("DeX")
+        addView(dexSettings, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(margin)
+            marginStart = dp(PAD_BUTTON_DP + 2 * margin)
+        })
+        overlays += dexSettings
+        val toolbarWidth = dp(4 * PAD_BUTTON_DP + 5 * margin)
+        addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            dexSettings.visibility = if (right - left >= toolbarWidth) View.VISIBLE else View.INVISIBLE
+        }
         val menu = menuPopup()
         addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
             topMargin = dp(PAD_ROW_DP)
@@ -1233,14 +1243,14 @@ class RemoteControllerOverlay(
     }
 
     /** Opens or closes the settings sheet; filled with the accent while it is open. */
-    private fun settingsButton(): View =
+    private fun settingsButton(label: String): View =
         padButton(
-            "⚙",
+            label,
             context.getString(if (settingsOpen) R.string.remote_settings_close else R.string.remote_settings_open),
             active = settingsOpen,
         ).also { b ->
             // The re-render waits for the lift (requestRender), and closes the menu.
-            actOnPress(b, "⚙ open=" + !settingsOpen) {
+            actOnPress(b, "DeX settings open=" + !settingsOpen) {
                 settingsOpen = !settingsOpen
                 requestRender()
             }
@@ -1345,7 +1355,7 @@ class RemoteControllerOverlay(
         visibility = View.GONE
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf(keyboardButton(), settingsButton(), handednessButton()).forEachIndexed { i, button ->
+            listOf(keyboardButton(), settingsButton("⚙"), handednessButton()).forEachIndexed { i, button ->
                 addView(button, LinearLayout.LayoutParams(dp(MENU_ITEM_DP), dp(MENU_ITEM_DP)).apply {
                     if (i > 0) marginStart = dp(4)
                 })
@@ -1747,6 +1757,10 @@ class RemoteControllerOverlay(
     private fun settingsRows(rowDp: Int): List<Pair<View, Int>> {
         val system = actions.systemCursorActive
         return listOf(
+            buttonRow(
+                settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
+                settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
+            ) to rowDp,
             sliderRow(
                 "터치패드 속도",
                 prefs.pointerSpeed,
@@ -1764,14 +1778,6 @@ class RemoteControllerOverlay(
             ) { actions.setAirSensitivity(it) } to SLIDER_ROW_DP,
             headToggle() to rowDp,
             buttonRow(dimToggle(), handGestureToggle()) to rowDp,
-            buttonRow(
-                momentary(context.getString(R.string.remote_action_zones), context.getString(R.string.remote_action_zones)) {
-                    actions.openFovZoneSettings()
-                },
-                momentary(context.getString(R.string.remote_action_display_settings), context.getString(R.string.remote_action_display_settings)) {
-                    actions.openFovZoneSettings(showTuning = true)
-                },
-            ) to rowDp,
             closeWindowButton() to rowDp,
             rotateNowButton() to rowDp,
             buttonRow(
@@ -1783,6 +1789,11 @@ class RemoteControllerOverlay(
                 },
             ) to rowDp,
         )
+    }
+
+    private fun settingsLink(labelRes: Int, open: () -> Unit): View {
+        val label = context.getString(labelRes)
+        return momentary(label, label) { open() }
     }
 
     /**
