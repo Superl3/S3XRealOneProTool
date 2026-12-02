@@ -56,36 +56,40 @@ internal class ManualZoneTransaction(
     private fun consistent(tasks: List<DexTasks.Task>?) =
         tasks!=null && tasks.size==expected.size && tasks.all { expected[it.id]==it }
 
-    fun run() { next(0) }
-    private fun next(index: Int) {
+    fun run() {
         read { tasks ->
-            if(!consistent(tasks)) { rollback("WINDOWS_CHANGED"); return@read }
-            if(index==plan.moves.size) { finish(plan.reason+" · BOUNDS_VERIFIED"); return@read }
-            val move=plan.moves[index]
-            val before=expected[move.task.id]
-            if(before==null || before!=move.task) { rollback("TASK_CHANGED"); return@read }
-            if(before.bounds==move.destination) { next(index+1); return@read }
-            session.remember(before)
-            attempted += before.id
-            log("ZONE task="+before.id+" "+before.bounds+" -> "+move.destination)
-            call(DexTasks.resizeCommand(before.id,move.destination)) { code,_ ->
-                fun verify(retry: Boolean) {
-                    read { after ->
-                        val actual=same(after,before)
-                        if(actual==null) { rollback("READBACK_UNKNOWN · task="+before.id, unknown=true); return@read }
-                        if(actual.bounds==before.bounds && retry && code==0) {
-                            later(350) { verify(false) }; return@read
-                        }
-                        if(actual.bounds!=before.bounds) observed[before.id]=before to actual.bounds
-                        if(code==0 && DexTasks.near(actual.bounds,move.destination)) {
-                            expected[before.id]=actual
-                            if(!consistent(after)) rollback("OTHER_WINDOW_CHANGED")
-                            else next(index+1)
-                        } else rollback("RESIZE_REJECTED_OR_CLAMPED · task="+before.id)
+            if (consistent(tasks)) next(0) else rollback("WINDOWS_CHANGED")
+        }
+    }
+
+    // Each verified readback is also the preflight snapshot for the following move.
+    private fun next(index: Int) {
+        if(index==plan.moves.size) { finish(plan.reason+" · BOUNDS_VERIFIED"); return }
+        val move=plan.moves[index]
+        val before=expected[move.task.id]
+        if(before==null || before!=move.task) { rollback("TASK_CHANGED"); return }
+        if(before.bounds==move.destination) { next(index+1); return }
+        session.remember(before)
+        attempted += before.id
+        log("ZONE task="+before.id+" "+before.bounds+" -> "+move.destination)
+        call(DexTasks.resizeCommand(before.id,move.destination)) { code,_ ->
+            fun verify(attempt: Int) {
+                read { after ->
+                    val actual=same(after,before)
+                    if(actual==null) { rollback("READBACK_UNKNOWN · task="+before.id, unknown=true); return@read }
+                    if(actual.bounds==before.bounds && attempt < 2 && code==0) {
+                        later(if (attempt == 0) 120 else 530) { verify(attempt+1) }
+                        return@read
                     }
+                    if(actual.bounds!=before.bounds) observed[before.id]=before to actual.bounds
+                    if(code==0 && DexTasks.near(actual.bounds,move.destination)) {
+                        expected[before.id]=actual
+                        if(!consistent(after)) rollback("OTHER_WINDOW_CHANGED")
+                        else next(index+1)
+                    } else rollback("RESIZE_REJECTED_OR_CLAMPED · task="+before.id)
                 }
-                later(300) { verify(true) }
             }
+            verify(0)
         }
     }
     private fun rollback(reason: String, unknown: Boolean=false) {

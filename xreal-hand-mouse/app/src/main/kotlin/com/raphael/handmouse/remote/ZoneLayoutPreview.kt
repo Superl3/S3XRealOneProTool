@@ -129,7 +129,10 @@ internal class ZoneLayoutPreview(
                         val (top, bottom) = original.centerBands()
                         val height = if (drag == Handle.TOP) top + 100 * dy / screen.height()
                         else bottom - 100 * dy / screen.height()
-                        setBand(original, drag, height.roundToInt().coerceAtLeast(1))
+                        if (top > 0 && bottom > 0) {
+                            val symmetric = height.roundToInt().coerceIn(1, 46)
+                            original.copy(centerTop = symmetric, centerBottom = symmetric)
+                        } else setBand(original, drag, height.roundToInt().coerceAtLeast(1))
                     }
                 }
                 changed(next, false)
@@ -141,7 +144,13 @@ internal class ZoneLayoutPreview(
                 else if (drag == Handle.TOP || drag == Handle.BOTTOM) {
                     val (top, bottom) = original.centerBands()
                     val current = if (drag == Handle.TOP) top else bottom
-                    changed(setBand(original, drag, if (current == 0) 46 else 0), true)
+                    val opposite = if (drag == Handle.TOP) bottom else top
+                    val next = when {
+                        current != 0 -> setBand(original, drag, 0)
+                        opposite != 0 -> original.copy(centerTop = minOf(opposite, 46), centerBottom = minOf(opposite, 46))
+                        else -> setBand(original, drag, 46)
+                    }
+                    changed(next, true)
                     performClick()
                 }
                 endGesture()

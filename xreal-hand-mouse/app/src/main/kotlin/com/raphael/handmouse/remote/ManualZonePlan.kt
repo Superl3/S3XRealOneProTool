@@ -6,11 +6,34 @@ internal object ManualZonePlan {
     data class Plan(val moves: List<Move>, val reason: String)
     data class SlotState(val slot: FovZones.Slot, val occupants: List<DexTasks.Task>)
 
+    private data class LayoutKey(val work: DexTasks.Bounds, val config: FovZones.Config, val count: Int,
+                                 val minimum: FovZones.Minimum)
+    private var cachedLayout: Pair<LayoutKey, FovZones.Layout>? = null
+
+    @Synchronized
     fun layout(work: DexTasks.Bounds, config: FovZones.Config, count: Int, minimum: FovZones.Minimum): FovZones.Layout {
+        val geometry = config.copy(overlapPx = 0, manualOverlap = false, clipTopCaption = false)
+        val key = LayoutKey(work, geometry, count, minimum)
+        cachedLayout?.let { if (it.first == key) return it.second }
         val requested = FovZones.layout(work, config, count.coerceIn(1,8), minimum)
-        return if (requested.feasible || requested.capacity == 0) requested
+        val resolved = if (requested.feasible || requested.capacity == 0) requested
         else FovZones.layout(work, config, requested.capacity, minimum)
+        cachedLayout = key to resolved
+        return resolved
     }
+
+    /** Side midpoints are alternate manual destinations, never part of the automatic layout. */
+    fun sideMidpoints(work: DexTasks.Bounds, slots: List<FovZones.Slot>): List<FovZones.Slot> =
+        listOf(0 to "LM", 2 to "RM").mapNotNull { (column, key) ->
+            val (upper, lower) = slots.filter { it.column == column }.sortedBy { it.content.top }
+                .takeIf { it.size == 2 } ?: return@mapNotNull null
+            val a = upper.content
+            val b = lower.content
+            if (a.top != work.top || b.bottom != work.bottom || a.bottom != b.top) return@mapNotNull null
+            val height = minOf(a.height, b.height)
+            val top = work.top + (work.height - height) / 2
+            FovZones.Slot(key, a.copy(top = top, bottom = top + height), column, 1)
+        }
 
     fun apps(snapshot: DexTasks.Snapshot, display: Int, ownPackage: String): List<DexTasks.Task> =
         snapshot.tasks.filter {
@@ -72,9 +95,9 @@ internal object ManualZonePlan {
     }
 
     fun plan(work: DexTasks.Bounds, config: FovZones.Config, minimum: FovZones.Minimum, slots: List<FovZones.Slot>,
-             tasks: List<DexTasks.Task>, source: DexTasks.Task, key: String): Plan? {
+             tasks: List<DexTasks.Task>, source: DexTasks.Task, key: String,
+             states: List<SlotState> = states(slots,tasks)): Plan? {
         if (tasks.distinctBy { it.id }.size != tasks.size || source !in tasks) return null
-        val states = states(slots,tasks)
         val to = states.singleOrNull { it.slot.cell == key } ?: return null
         val sourceSlots = states.filter { source in it.occupants }
         if (sourceSlots.size>1 || to.occupants.size>1) return null
@@ -84,10 +107,14 @@ internal object ManualZonePlan {
         val target = to.slot.content
         val other = to.occupants.singleOrNull()
         if (other == null) return Plan(listOf(Move(source,target)),"MOVE")
+        if (key == "LM" || key == "RM") return null
         if (states.count { other in it.occupants }!=1) return null
         val untouched = tasks.filter { it!=source && it!=other }
-        val swap = from?.slot?.content
-        val empty = states.firstOrNull { it.slot.cell!=key && it.occupants.isEmpty() }?.slot?.content
+        val swap = from?.slot?.content?.takeUnless { FovZones.intersects(it, target) }
+        val empty = states.firstOrNull {
+            it.slot.cell != "LM" && it.slot.cell != "RM" && it.slot.cell != key && it.occupants.isEmpty() &&
+                !FovZones.intersects(it.slot.content, target)
+        }?.slot?.content
         val clear = FovZones.clearArea(work, config)
         val original = source.bounds.takeIf { inside(it,work) && minimum.accepts(it) &&
             !FovZones.intersects(it,clear) && !FovZones.intersects(it,target) &&

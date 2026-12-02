@@ -187,7 +187,8 @@ class RemoteDexController(
         val closed: ()->Unit,
     ) {
         var tasks: List<DexTasks.Task> = emptyList()
-        var source: DexTasks.Task? = null
+        var plans: Map<String, ManualZonePlan.Plan> = emptyMap()
+        var ready = false
         var moving = false
     }
     private var zonePicker: ZonePicker? = null
@@ -1001,8 +1002,11 @@ class RemoteDexController(
                 message=service.getString(R.string.dex_geometry_changed)) }
         }
         fovGeometry = geometry
-        FovZoneUiState.update { old -> old.copy(work=work,
-            minimum=density?.let { FovZonePrefs.minimum(service,it) } ?: FovZones.Minimum()) }
+        val minimum = density?.let { FovZonePrefs.minimum(service,it) } ?: FovZones.Minimum()
+        if (work != null && work.width >= 20 && work.height >= 20) {
+            ManualZonePlan.layout(work, FovZonePrefs.read(service), FovZonePrefs.manualCount(service), minimum)
+        }
+        FovZoneUiState.update { old -> old.copy(work=work,minimum=minimum) }
     }
 
     private fun rejectFov(message: String): Boolean {
@@ -1138,13 +1142,14 @@ class RemoteDexController(
         recenterGeneration++
         finishPadPress("zone picker")
         windowMutationBusy=true
-        val z=ZonePicker(++windowMutationEpoch,selection,work,density,config,count,minimum,layout.slots,closed)
+        val destinations = layout.slots + ManualZonePlan.sideMidpoints(work, layout.slots)
+        val z=ZonePicker(++windowMutationEpoch,selection,work,density,config,count,minimum,destinations,closed)
         zonePicker=z
         FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,message=service.getString(R.string.zone_loading)) }
         updateAirMouse()
         updateRawTouches()
         mainHandler.postDelayed({
-            if(zonePicker===z && z.source==null) closeZone(z,service.getString(R.string.zone_unavailable))
+            if(zonePicker===z && !z.ready) closeZone(z,service.getString(R.string.zone_unavailable))
         },8_000L)
         bridge.runCommandIf(DexTasks.LIST_COMMAND,{ zoneLive(z) }) result@{ code,out ->
             if(zonePicker!==z) return@result
@@ -1159,17 +1164,21 @@ class RemoteDexController(
             else null
             if(source==null) { closeZone(z,service.getString(R.string.zone_no_target)); return@result }
             z.tasks=tasks
-            z.source=source
             val states=ManualZonePlan.states(z.slots,tasks)
+            z.plans = states.mapNotNull { state ->
+                val key = state.slot.cell
+                ManualZonePlan.plan(work,config,minimum,z.slots,tasks,source,key,states)?.let { key to it }
+            }.toMap()
+            z.ready = true
             val cells=states.mapIndexed { index,st ->
                 val b=st.slot.content
                 val occupant=st.occupants.singleOrNull()
-                RemoteZonePreview.Cell(st.slot.cell,index+1,
+                RemoteZonePreview.Cell(st.slot.cell,if (index < layout.slots.size) index+1 else 0,
                     (b.left-work.left).toFloat()/work.width,(b.top-work.top).toFloat()/work.height,
                     (b.right-work.left).toFloat()/work.width,(b.bottom-work.top).toFloat()/work.height,
                     if(st.occupants.size>1) service.getString(R.string.zone_ambiguous)
                         else occupant?.let(::zoneLabel),
-                    occupant==source,ManualZonePlan.plan(work,config,minimum,z.slots,tasks,source,st.slot.cell)!=null)
+                    occupant==source,st.slot.cell in z.plans)
             }
             preview(RemoteZonePreview(zoneLabel(source), z.work.width.toFloat() / z.work.height, cells))
             mainHandler.postDelayed({
@@ -1181,10 +1190,9 @@ class RemoteDexController(
 
     override fun chooseZone(key: String): Boolean {
         val z=zonePicker ?: return false
-        val source=z.source ?: return false
         if(z.moving) return false
         if(!zoneLive(z)) { closeZone(z,service.getString(R.string.zone_unavailable)); return false }
-        val plan=ManualZonePlan.plan(z.work,z.config,z.minimum,z.slots,z.tasks,source,key) ?: return false
+        val plan=z.plans[key] ?: return false
         z.moving=true
         val bridge=shellBridge()
         val runner=ManualZoneTransaction(z.display.displayId,service.packageName,z.tasks,plan,fovSession,

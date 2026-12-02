@@ -68,4 +68,23 @@ class ManualZonePlanTest {
         assertTrue(layout.feasible)
         assertEquals(layout.capacity,layout.slots.size)
     }
+    @Test fun midpointMovesOnlyTheChosenWindowBetweenItsNeighbors() {
+        val midpoints = ManualZonePlan.sideMidpoints(work, slots)
+        assertEquals(listOf("LM", "RM"), midpoints.map { it.cell })
+        assertEquals(DexTasks.Bounds(0,250,450,750), midpoints.first().content)
+        val source = task(1, slots[1].content)
+        val neighbors = listOf(task(2, slots[0].content), task(3, slots[2].content))
+        val destinations = slots + midpoints
+        val move = ManualZonePlan.plan(work, config, min, destinations, neighbors + source, source, "LM")
+        assertEquals(listOf(ManualZonePlan.Move(source, midpoints.first().content)), move?.moves)
+        val occupied = neighbors + source + task(4, midpoints.first().content)
+        assertNull(ManualZonePlan.plan(work, config, min, destinations, occupied, source, "LM"))
+    }
+
+    @Test fun overlappingCaptionSettingsDoNotInvalidateTheLayout() {
+        val first = ManualZonePlan.layout(work, config, 4, min)
+        val second = ManualZonePlan.layout(work, config.copy(overlapPx=35, manualOverlap=true), 4, min)
+        assertSame(first, second)
+        assertNotEquals(first.slots, ManualZonePlan.layout(work, config.copy(centerWidth=40), 4, min).slots)
+    }
 }

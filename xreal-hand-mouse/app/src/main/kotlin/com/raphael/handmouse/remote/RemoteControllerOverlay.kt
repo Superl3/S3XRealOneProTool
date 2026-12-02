@@ -1584,7 +1584,7 @@ class RemoteControllerOverlay(
         background=rounded(Color.rgb(12,14,17),16f)
         setPadding(dp(5),dp(5),dp(5),dp(5))
         val preview=zonePreview
-        val currentZone = preview?.cells?.singleOrNull { it.selected }?.index
+        val currentZone = preview?.cells?.singleOrNull { it.selected && it.index > 0 }?.index
         addView(TextView(context).apply {
             text=when {
                 zoneMoving -> context.getString(R.string.zone_moving)
@@ -1599,9 +1599,45 @@ class RemoteControllerOverlay(
             ellipsize=TextUtils.TruncateAt.END
         },LinearLayout.LayoutParams(-1,-2))
         if(preview!=null && !zoneMoving) {
+            val gridCells = preview.cells.filter { it.index > 0 }
+            val alternateCells = preview.cells.filter { it.index == 0 }
+            fun cellButton(cell: RemoteZonePreview.Cell, title: String): TextView {
+                val label = cell.occupant ?: context.getString(R.string.zone_empty)
+                val button = TextView(context).apply {
+                    text = if (cell.index > 0 || cell.occupant != null) "$title\n$label" else title
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Color.WHITE)
+                    background = rounded(when {
+                        cell.selected -> Color.rgb(43,116,87)
+                        !cell.enabled -> Color.rgb(70,51,54)
+                        cell.occupant != null -> Color.rgb(48,72,96)
+                        else -> Color.rgb(39,45,51)
+                    },8f)
+                    contentDescription = if (cell.index > 0)
+                        context.getString(R.string.zone_cell_description, cell.index, label)
+                    else "$title, $label"
+                    isEnabled = cell.enabled
+                }
+                releaseAction(button, cell.key, {
+                    if (zoneMode && !zoneMoving && zonePreview === preview) {
+                        zoneMoving = true
+                        if (actions.chooseZone(cell.key)) {
+                            button.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            requestRender()
+                        } else if (zoneMode) {
+                            zoneMoving = false
+                            requestRender()
+                        }
+                    }
+                })
+                return button
+            }
             val map=object: android.view.ViewGroup(context) {
                 private fun cellBounds(index: Int, frame: DexTasks.Bounds): DexTasks.Bounds {
-                    val cell = preview.cells[index]
+                    val cell = gridCells[index]
                     return DexTasks.Bounds(
                         frame.left + (cell.left * frame.width).roundToInt(),
                         frame.top + (cell.top * frame.height).roundToInt(),
@@ -1632,37 +1668,16 @@ class RemoteControllerOverlay(
                 }
             }.apply {
                 layoutDirection=View.LAYOUT_DIRECTION_LTR
-                preview.cells.forEach { cell ->
-                    val label=cell.occupant ?: context.getString(R.string.zone_empty)
-                    val button=TextView(context).apply {
-                        text=cell.index.toString()+"\n"+label
-                        gravity=Gravity.CENTER
-                        textSize=12f
-                        maxLines=3
-                        ellipsize=TextUtils.TruncateAt.END
-                        setTextColor(Color.WHITE)
-                        background=rounded(when {
-                            cell.selected -> Color.rgb(43,116,87)
-                            !cell.enabled -> Color.rgb(70,51,54)
-                            cell.occupant!=null -> Color.rgb(48,72,96)
-                            else -> Color.rgb(39,45,51)
-                        },8f)
-                        contentDescription=context.getString(R.string.zone_cell_description,cell.index,label)
-                        isEnabled=cell.enabled
-                    }
-                    releaseAction(button,cell.key,{
-                        if(zoneMode && !zoneMoving && zonePreview===preview) {
-                            zoneMoving=true
-                            if(actions.chooseZone(cell.key)) {
-                                button.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                requestRender()
-                            } else if(zoneMode) { zoneMoving=false; requestRender() }
-                        }
-                    })
-                    addView(button)
-                }
+                gridCells.forEach { addView(cellButton(it, it.index.toString())) }
             }
-            addView(map,LinearLayout.LayoutParams(-1,0,1f))
+            addView(map, LinearLayout.LayoutParams(-1, 0, 1f))
+            if (alternateCells.isNotEmpty()) {
+                val buttons = alternateCells.map { cell ->
+                    val label = if (cell.key == "LM") R.string.zone_left_middle else R.string.zone_right_middle
+                    cellButton(cell, context.getString(label))
+                }
+                addView(buttonRow(*buttons.toTypedArray()), LinearLayout.LayoutParams(-1, dp(42)))
+            }
         } else {
             addView(View(context),LinearLayout.LayoutParams(-1,0,1f))
         }
