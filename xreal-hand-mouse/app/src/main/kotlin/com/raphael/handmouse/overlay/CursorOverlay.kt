@@ -91,9 +91,9 @@ class CursorOverlay(private val hostContext: Context) {
     private var layeredMenuView: LayeredMenuView? = null // Eye Tools fork
     private var handDebugView: HandDebugView? = null
     private var debugEnabled = false
-    private var dimView: android.view.View? = null // Eye Tools fork: auto-dimming layer
+    private var dimView: ScopedDimView? = null
+    private var liftView: ScopedLiftView? = null
     private var dimLevel = 0f
-    private var outdoorLift = 0f
 
     @Volatile private var targetX = 0f
     @Volatile private var targetY = 0f
@@ -180,12 +180,11 @@ class CursorOverlay(private val hostContext: Context) {
         val debug = HandDebugView(winCtx).apply {
             visibility = if (debugEnabled) android.view.View.VISIBLE else android.view.View.GONE
         }
-        val dim = android.view.View(winCtx).apply {
-            setBackgroundColor(if (outdoorLift > 0f) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
-            alpha = if (outdoorLift > 0f) outdoorLift else dimLevel
-        }
+        val dim = ScopedDimView(winCtx).apply { alpha = dimLevel }
+        val lift = ScopedLiftView(winCtx)
         val root = FrameLayout(winCtx).apply {
             addView(dim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(lift, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(debug, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(layered, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(marker, FrameLayout.LayoutParams(marker.sizePx, marker.sizePx, Gravity.TOP or Gravity.LEFT))
@@ -223,6 +222,7 @@ class CursorOverlay(private val hostContext: Context) {
             layeredMenuView = layered
             handDebugView = debug
             dimView = dim
+            liftView = lift
             // Janela recriada DURANTE o mute (troca de display com o cursor mutado): a view
             // nova nasce respeitando o estado do usuário — invisível até o gesto de religar.
             faded = hiddenByUser
@@ -368,20 +368,13 @@ class CursorOverlay(private val hostContext: Context) {
         val target = level.coerceIn(0f, 0.9f)
         if (kotlin.math.abs(target - dimLevel) < 0.01f) return
         dimLevel = target
-        if (outdoorLift == 0f) dimView?.animate()?.alpha(target)?.setDuration(800)?.start()
+        dimView?.animate()?.alpha(target)?.setDuration(800)?.start()
     }
 
-    /** Global affine white lift, not a nonlinear shader. Reuses the non-touchable dim layer
-     * below our cursor; never installs a second overlay. */
-    fun setOutdoorLift(level: Float) {
-        val next = level.coerceIn(0f, 0.4f)
-        if (next == outdoorLift) return
-        outdoorLift = next
-        dimView?.let {
-            it.animate().cancel()
-            it.setBackgroundColor(if (next > 0f) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
-            it.alpha = if (next > 0f) next else dimLevel
-        }
+    /** Local mask only, below cursor/menu. Empty on detach, uncertain geometry or operation. */
+    internal fun setWindowReadability(regions: List<android.graphics.Rect>,lift: Float,bypassDim: Boolean) {
+        dimView?.exclusions = if(bypassDim) regions else emptyList()
+        liftView?.set(regions,lift)
     }
 
     fun setDebugEnabled(enabled: Boolean) {
@@ -521,6 +514,7 @@ class CursorOverlay(private val hostContext: Context) {
         layeredMenuView = null
         handDebugView = null
         dimView = null
+        liftView = null
         faded = false
     }
 }

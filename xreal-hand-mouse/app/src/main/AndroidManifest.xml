@@ -5,7 +5,6 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="true"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <!-- Controle por voz (2026-07-23): mic pro SpeechRecognizer; o FGS type microphone permite
          a escuta com o app em background (a janela abre por gesto, com qualquer app na frente) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -96,17 +95,7 @@
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
         </service>
 
-        <service android:name=".fx.OutdoorFxTile"
-            android:exported="true"
-            android:icon="@android:drawable/ic_menu_view"
-            android:label="Outdoor FX · DeX Lift"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true"/>
-            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
-        </service>
-        <service android:name=".fx.FxProjectionService"
-            android:exported="false" android:foregroundServiceType="mediaProjection"/>
-        <activity android:name=".fx.OutdoorFxActivity" android:exported="false"/>
+        <!-- Legacy global lift / GPU mirror components intentionally not registered. -->
 
         <service android:name=".service.EyeCaptureService" android:exported="false"
                  android:foregroundServiceType="connectedDevice|microphone"/>

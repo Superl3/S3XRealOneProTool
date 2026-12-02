@@ -158,9 +158,9 @@ class HandMouseAccessibilityService : AccessibilityService() {
         // Whoever changed them (settings screen, notification, Remote panel, a tile), the two
         // toggle tiles show the new state.
         if (key == KEY_DIM_AUTO) DimTileService.refresh(this)
-        if (key?.startsWith("fx_") == true) {
-            refreshDisplayFx()
-            com.raphael.handmouse.fx.OutdoorFxTile.refresh(this)
+        if (key == com.raphael.handmouse.fx.WindowReadabilityPolicy.PRESET_KEY ||
+            key == com.raphael.handmouse.fx.WindowReadabilityPolicy.SCOPE_KEY) {
+            windowReadability?.refresh()
         }
         if (key == KEY_TRACKING_ENABLED) HandGestureTileService.refresh(this)
         when {
@@ -173,22 +173,20 @@ class HandMouseAccessibilityService : AccessibilityService() {
     }
 
     private var autoDimmer: com.raphael.handmouse.overlay.AutoDimmer? = null
+    private var windowReadability: com.raphael.handmouse.fx.WindowReadabilityController? = null
 
     private fun applyDimSettings() {
         val d = autoDimmer ?: return
         d.maxDim = prefs.dimMaxPct / 100f
         d.startLux = prefs.dimStartLux.toFloat()
-        val hasAura = ::displayMonitor.isInitialized && displayMonitor.currentDexDisplay != null &&
-            com.raphael.handmouse.fx.FxPrefs.auraConnected(this)
-        val fx = com.raphael.handmouse.fx.FxPrefs(this)
-        val shader = com.raphael.handmouse.fx.FxProjectionService.active
-        val lift = hasAura && fx.directLift && !shader
-        if (prefs.dimAuto && ::displayMonitor.isInitialized && displayMonitor.currentDexDisplay != null && !lift && !shader) {
+        // Auto dim is independent. A selected readability preset locally excludes verified
+        // small app regions from the black layer. Legacy fx_direct_lift is intentionally ignored.
+        if (prefs.dimAuto && ::displayMonitor.isInitialized && displayMonitor.currentDexDisplay != null) {
             d.start()
         } else {
             d.stop()
+            overlay.setDim(0f)
         }
-        overlay.setOutdoorLift(if (lift) fx.settings.lift else 0f)
     }
 
     /** Projection is session-scoped, not a persistent setting. Main thread only. */
@@ -253,6 +251,8 @@ class HandMouseAccessibilityService : AccessibilityService() {
         if (::cursorPipeline.isInitialized) {
             EyeCaptureService.getInstance()?.removeTrackingListener(cursorPipeline)
         }
+        windowReadability?.stop()
+        windowReadability = null
         if (::remoteController.isInitialized) remoteController.destroy()
         if (::displayMonitor.isInitialized) displayMonitor.stop()
         if (::overlay.isInitialized) overlay.hide()
@@ -311,6 +311,8 @@ class HandMouseAccessibilityService : AccessibilityService() {
             hoverTarget = hoverTarget,
             onPointerInput = { holding -> cursorPipeline.yieldCursorToRemote(holding) },
         )
+        windowReadability = com.raphael.handmouse.fx.WindowReadabilityController(this,overlay,
+            context={ remoteController.readabilityContext() },busy={ remoteController.windowOperationInProgress })
         // Eye Tools fork: palm-menu actions.
         cursorPipeline.menuActionHandler = CursorPipeline.MenuActionHandler { action, x, y, display ->
             when (action) {
@@ -342,6 +344,8 @@ class HandMouseAccessibilityService : AccessibilityService() {
         super.onDestroy()
         mainHandler.removeCallbacks(watchdogRunnable)
         mainHandler.removeCallbacks(overlayRetryRunnable)
+        windowReadability?.stop()
+        windowReadability = null
         if (::prefs.isInitialized) prefs.raw.unregisterOnSharedPreferenceChangeListener(settingsListener)
         EyeCaptureService.getInstance()?.removeTrackingListener(cursorPipeline)
         if (::remoteController.isInitialized) remoteController.destroy()
@@ -440,6 +444,7 @@ class HandMouseAccessibilityService : AccessibilityService() {
         // Invariante resultante: lastSelection != null ⇒ janela mostrada OU retry em voo.
 
         if (display == null) {
+            windowReadability?.stop()
             applyDimSettings()
             if (!hasDisplaySelectionChanged(lastSelection, null)) return // já sabíamos: sem display
             mainHandler.removeCallbacks(overlayRetryRunnable)
@@ -456,16 +461,18 @@ class HandMouseAccessibilityService : AccessibilityService() {
         // dá pra confirmar "nada mudou").
         val selection = bounds?.let { DisplaySelection(display.displayId, it.width(), it.height()) }
         if (selection != null && !hasDisplaySelectionChanged(lastSelection, selection)) {
-            // Aura USB may finish enumerating after the external display appears.
-            if (com.raphael.handmouse.fx.FxPrefs(this).directLift) applyDimSettings()
+            // The physical output and work area may change without changing its ID.
+            if (com.raphael.handmouse.fx.FxPrefs.auraConnected(this)) windowReadability?.refresh()
             return
         }
 
+        windowReadability?.stop()
         lastSelection = selection
         cursorPipeline.updateBounds(bounds?.let { DisplayBounds(it.width(), it.height(), display.displayId) })
         if (::remoteController.isInitialized) remoteController.syncDisplay()
         applyDimSettings()
         showOverlayWithRetry(display.displayId, attempt = 0)
+        windowReadability?.refresh()
     }
 
     /**

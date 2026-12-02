@@ -894,6 +894,17 @@ class RemoteDexController(
             (d.name.contains("Aura", true) || d.deviceProductInfo?.name?.contains("Aura", true) == true)
     }.getOrDefault(false)
 
+    internal val windowOperationInProgress: Boolean
+        get() = windowMutationBusy || windowActionPending || dragging
+
+    internal fun readabilityContext(): Pair<DisplaySelection,DexTasks.Bounds>? {
+        val selection = selectionProvider() ?: return null
+        val s = bounds() ?: return null
+        if (!isAuraDex(s)) return null
+        val work = fovWorkArea(s) ?: return null
+        return selection to work
+    }
+
     private fun fovDensity(s: DisplayBounds): Int? = runCatching {
         val d = service.getSystemService(DisplayManager::class.java).getDisplay(s.displayId)
             ?: return@runCatching null
@@ -934,6 +945,7 @@ class RemoteDexController(
         }
         FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,taskCount=null,
             message=if (restore) "원래 창 위치 확인 중…" else "실제 창 수와 최소 크기 검사 중…") }
+        cursor.setWindowReadability(emptyList(),0f,false)
         windowMutationBusy = true
         val epoch = ++windowMutationEpoch
         fun live() = windowMutationBusy && windowMutationEpoch == epoch &&
@@ -985,6 +997,7 @@ class RemoteDexController(
             windowFailure("이전 창 제어 확인 중")
             return
         }
+        cursor.setWindowReadability(emptyList(),0f,false)
         windowMutationBusy = true
         val epoch = ++windowMutationEpoch
         fun live() = windowMutationBusy && windowMutationEpoch == epoch && selectionProvider() == selection

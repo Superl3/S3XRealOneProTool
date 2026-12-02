@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="window_readability_entries">
+        <item>끔 — 기존 자동 디밍</item>
+        <item>계조 보존 — 작은 창 디밍 제외</item>
+        <item>미세 밝힘 — 디밍 제외 + 3%</item>
+        <item>야외 가독성 — 디밍 제외 + 6%</item>
+        <item>강한 밝힘 — 디밍 제외 + 10%</item>
+    </string-array>
+    <string-array name="window_readability_values">
+        <item>off</item><item>preserve</item><item>gentle</item><item>outdoor</item><item>strong</item>
+    </string-array>
+    <string-array name="window_readability_scope_entries">
+        <item>모든 작은 DeX 앱 창</item><item>활성 작은 DeX 앱 창만</item>
+    </string-array>
+    <string-array name="window_readability_scope_values">
+        <item>all</item><item>focused</item>
+    </string-array>
+</resources>
