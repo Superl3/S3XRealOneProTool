@@ -334,9 +334,6 @@ class RemoteControllerOverlay(
      */
     private var airButtonView: View? = null
 
-    /** Whether the touchpad's hint on screen lists the round buttons ([padHint]). */
-    private var padHintButtons = false
-
     /** The chip's hold last logged as shown (null: hidden), so each show and hide is logged once. */
     private var chipLogged: Int? = null
 
@@ -401,7 +398,7 @@ class RemoteControllerOverlay(
             setPadButtonActive(it, on)
             it.contentDescription = airDescription(on)
         }
-        (padView as? TextView)?.text = padHint(padHintButtons)
+        (padView as? TextView)?.text = padHint()
         headStatusLine?.let { line ->
             val status = headStatusText()
             line.text = status
@@ -1134,9 +1131,7 @@ class RemoteControllerOverlay(
      * The touchpad with controls floating over it, so they take none of its layout space:
      * - along the top edge: the more button ([moreButton]) at the left; the rotate chip
      *   ([rotateChip], hidden until offered), the collapse button and the enlarge switch at the
-     *   right. The round buttons are translucent so the pad still reads as one surface; they are left
-     *   out while the touchpad is enlarged and [RemoteDockPrefs.hidePadButtonsEnlarged] is on, but the
-     *   enlarge switch always stays, so the panel can be made small again;
+     *   right. The round buttons are translucent so the pad reads as one surface.
      * - under the more button: its menu ([menuPopup]; air mouse, keyboard, settings, the dock's
      *   quick-app slots), hidden until the more button shows it, in place.
      * Each takes its own touches, so a press on it never reaches the touchpad (the window's events),
@@ -1145,8 +1140,7 @@ class RemoteControllerOverlay(
      * their frames are in touchpad pixels.
      */
     private fun touchpadWithCorner(): View = FrameLayout(context).apply {
-        val showButtons = !(padMaximized && prefs.hidePadButtonsEnlarged)
-        addView(touchpad(showButtons), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(touchpad(), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         val overlays = ArrayList<View>()
         val margin = PAD_BUTTON_MARGIN_DP
         val top = Gravity.TOP or Gravity.END
@@ -1165,35 +1159,30 @@ class RemoteControllerOverlay(
                 requestRender()
             }) { false }
         }
-        // Right end: the red close (collapse) button, then the enlarge switch left of it (user
-        // 2026-11-19). Without the floating buttons the switch takes the right end.
-        val closeDp = if (showButtons) PAD_BUTTON_DP + margin else 0
         addView(enlarge, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
             topMargin = dp(margin)
-            marginEnd = dp(margin + closeDp)
+            marginEnd = dp(PAD_BUTTON_DP + 2 * margin)
         })
         overlays += enlarge
-        if (showButtons) {
-            val collapse = collapseButton()
-            addView(collapse, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
-                topMargin = dp(margin)
-                marginEnd = dp(margin)
-            })
-            overlays += collapse
-            val more = moreButton()
-            addView(more, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(margin)
-                marginStart = dp(margin)
-            })
-            overlays += more
-            val menu = menuPopup()
-            addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(PAD_ROW_DP)
-                marginStart = dp(margin)
-            })
-            overlays += menu
-            menuPopup = menu
-        }
+        val collapse = collapseButton()
+        addView(collapse, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
+            topMargin = dp(margin)
+            marginEnd = dp(margin)
+        })
+        overlays += collapse
+        val more = moreButton()
+        addView(more, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(margin)
+            marginStart = dp(margin)
+        })
+        overlays += more
+        val menu = menuPopup()
+        addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(PAD_ROW_DP)
+            marginStart = dp(margin)
+        })
+        overlays += menu
+        menuPopup = menu
         // The transient rotation chip
         // uses its own bottom-centre slot rather than overlapping the air mouse.
         val chip = rotateChipView()
@@ -1697,8 +1686,7 @@ class RemoteControllerOverlay(
 
     /**
      * The settings sheet with each row's height in dp (a switch or button row is [rowDp]): the
-     * touchpad speed and air mouse sensitivity sliders, the head compensation switch, the switch
-     * that hides auxiliary controls while enlarged (air mouse and side actions stay), auto-dimming and hand
+     * touchpad speed and air mouse sensitivity sliders, head compensation, auto-dimming and hand
      * gesture switches side by side ([dimToggle], [handGestureToggle]; the DeX system cursor switch,
      * [cursorToggle], is no longer shown: spec section S-8), and the manual rotate ([rotateNowButton])
      * beside the scroll buttons (two fingers on the touchpad do the same). The floating button's
@@ -1723,7 +1711,6 @@ class RemoteControllerOverlay(
                 RemoteDockPrefs.AIR_SENSITIVITY_MAX,
             ) { actions.setAirSensitivity(it) } to SLIDER_ROW_DP,
             headToggle() to rowDp,
-            hidePadButtonsToggle() to rowDp,
             buttonRow(dimToggle(), handGestureToggle()) to rowDp,
             buttonRow(railButton(R.drawable.ic_remote_recenter,context.getString(R.string.remote_action_fov),
                 context.getString(R.string.remote_fov_description),
@@ -1820,14 +1807,6 @@ class RemoteControllerOverlay(
     /** The head switch's amber line, or null when there is nothing to say. */
     private fun headStatusText(): String? =
         if (prefs.headCompensation && prefs.airMouse && !actions.headMotionLive) "안경 IMU 없음" else null
-
-    /** Hides the touchpad's round buttons while it is enlarged ([RemoteDockPrefs.hidePadButtonsEnlarged]). */
-    private fun hidePadButtonsToggle(): View = toggleView(
-        "확대 모드에서 보조 버튼 숨기기",
-        "확대 모드에서 메뉴·닫기 버튼 숨기기 (공중 마우스와 한손 액션은 유지)",
-        prefs.hidePadButtonsEnlarged,
-        labelSize = 12f,
-    ) { prefs.hidePadButtonsEnlarged = !prefs.hidePadButtonsEnlarged }
 
     /**
      * Auto-dimming of the glasses ([Prefs.dimAuto]), the same setting as the app's settings screen
@@ -2172,15 +2151,12 @@ class RemoteControllerOverlay(
     /**
      * The touchpad: a hint and the listener that hands its touch events to [touchRouter] (which
      * feeds [padMachine] with them unless raw frames do). The RotatedFrame turns the touch points
-     * too, so x/y here are upright for the hand. The hint lists the pad's gestures and the buttons'
-     * long presses, below the row of floating controls along the top edge; with [buttonsShown] also
-     * what the less obvious round buttons do.
+     * too, so x/y here are upright for the hand.
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun touchpad(buttonsShown: Boolean): View {
-        padHintButtons = buttonsShown
+    private fun touchpad(): View {
         val pad = TextView(context).apply {
-            text = padHint(buttonsShown)
+            text = padHint()
             setTextColor(Color.argb(180, 255, 255, 255))
             textSize = 12f
             gravity = Gravity.CENTER
@@ -2197,8 +2173,8 @@ class RemoteControllerOverlay(
         return pad
     }
 
-    /** The touchpad's hint for the current cursor mode and air mouse; with [buttonsShown] the round buttons' line. */
-    private fun padHint(buttonsShown: Boolean): String {
+    /** Hints for the current cursor mode, gestures and floating controls. */
+    private fun padHint(): String {
         val system = actions.systemCursorActive
         val drag = if (appPrefs.remoteTapDrag) TAP_DRAG_HINT else HOLD_DRAG_HINT
         val railHint = context.getString(R.string.remote_rail_hold_hint)
@@ -2208,7 +2184,7 @@ class RemoteControllerOverlay(
                 (if (system) "\n$SYSTEM_TWO_FINGER_HINT" else "") + "\n$THREE_FINGER_HINT\n$airHint"
             system -> "DeX 커서 TOUCHPAD\n$drag\n$SYSTEM_TWO_FINGER_HINT\n$THREE_FINGER_HINT\n$railHint"
             else -> "DeX TOUCHPAD\n$drag\n두 손가락 ↑↓ = 커서 아래 창 스와이프\n$THREE_FINGER_HINT\n$railHint"
-        } + if (buttonsShown) "\n${context.getString(R.string.remote_pad_menu_hint)}" else ""
+        } + "\n${context.getString(R.string.remote_pad_menu_hint)}"
     }
 
     /** Hands one window touch event of the touchpad to [touchRouter], per contact, at its event time. */
