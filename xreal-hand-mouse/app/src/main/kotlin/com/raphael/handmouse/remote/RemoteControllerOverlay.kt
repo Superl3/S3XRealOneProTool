@@ -25,6 +25,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -37,7 +38,6 @@ import android.widget.Toast
 import com.raphael.handmouse.SettingsActivity
 import com.raphael.handmouse.R
 import com.raphael.handmouse.service.DimTileService
-import com.raphael.handmouse.service.HandGestureTileService
 import com.raphael.handmouse.util.Prefs
 import com.raphael.handmouse.util.KEY_DIM_AUTO
 import java.util.Locale
@@ -106,6 +106,12 @@ class RemoteControllerOverlay(
      */
     private var settingsOpen = false
     private var settingsWindow: FrameLayout? = null
+    private var speedControl: SpeedControl? = null
+
+    private enum class SpeedControl(val labelRes: Int) {
+        TOUCHPAD(R.string.remote_quick_touchpad_speed),
+        AIR_MOUSE(R.string.remote_quick_air_sensitivity),
+    }
 
     // A vertical scroll must not activate the setting under the finger on ACTION_DOWN.
     private var buildingSettingsControls = false
@@ -1257,6 +1263,7 @@ class RemoteControllerOverlay(
         }
 
     private fun removeSettingsWindow() {
+        speedControl = null
         val window = settingsWindow ?: return
         settingsWindow = null
         runCatching { wm.removeView(window) }
@@ -1284,7 +1291,12 @@ class RemoteControllerOverlay(
         }
         window.setPadding(insets.left, insets.top, insets.right, insets.bottom)
         window.removeAllViews()
-        window.addView(sheet, FrameLayout.LayoutParams(minOf(dp(360), width), minOf(dp(480), height), Gravity.CENTER))
+        val sheetWidth = minOf(dp(360), width)
+        sheet.measure(
+            MeasureSpec.makeMeasureSpec(sheetWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST),
+        )
+        window.addView(sheet, FrameLayout.LayoutParams(sheetWidth, sheet.measuredHeight, Gravity.CENTER))
         sheet.post { sheet.scrollTo(0, previousScroll) }
         if (settingsWindow == null) {
             val params = WindowManager.LayoutParams(
@@ -1746,49 +1758,68 @@ class RemoteControllerOverlay(
         }
     }
 
-    /**
-     * The settings sheet with each row's height in dp (a switch or button row is [rowDp]): the
-     * touchpad speed and air mouse sensitivity sliders, head compensation, auto-dimming and hand
-     * gesture switches side by side ([dimToggle], [handGestureToggle]; the DeX system cursor switch,
-     * [cursorToggle], is no longer shown: spec section S-8), and the manual rotate ([rotateNowButton])
-     * beside the scroll buttons (two fingers on the touchpad do the same). The floating button's
-     * place is chosen by dragging it, so the sheet has no corner control any more.
-     */
-    private fun settingsRows(rowDp: Int): List<Pair<View, Int>> {
+    private fun settingsRows(rowDp: Int): List<Pair<View, Int>> = buildList {
         val system = actions.systemCursorActive
-        return listOf(
-            buttonRow(
-                settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
-                settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
-            ) to rowDp,
-            sliderRow(
-                "터치패드 속도",
+        add(buttonRow(
+            settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
+            settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
+        ) to rowDp)
+        val touchpad = speedButton(SpeedControl.TOUCHPAD, prefs.pointerSpeed)
+        val airMouse = speedButton(SpeedControl.AIR_MOUSE, prefs.airSensitivity)
+        add(buttonRow(touchpad, airMouse) to rowDp)
+        val slider = when (speedControl) {
+            SpeedControl.TOUCHPAD -> sliderRow(
+                context.getString(SpeedControl.TOUCHPAD.labelRes),
                 prefs.pointerSpeed,
                 RemoteDockPrefs.TOUCHPAD_SPEED_MIN,
                 RemoteDockPrefs.TOUCHPAD_SPEED_MAX,
             ) { speed ->
                 touchpadSpeed = speed
                 prefs.pointerSpeed = speed
-            } to SLIDER_ROW_DP,
-            sliderRow(
-                "공중 마우스 감도",
+                updateSpeedButton(touchpad, SpeedControl.TOUCHPAD, speed)
+            }
+            SpeedControl.AIR_MOUSE -> sliderRow(
+                context.getString(SpeedControl.AIR_MOUSE.labelRes),
                 prefs.airSensitivity,
                 RemoteDockPrefs.AIR_SENSITIVITY_MIN,
                 RemoteDockPrefs.AIR_SENSITIVITY_MAX,
-            ) { actions.setAirSensitivity(it) } to SLIDER_ROW_DP,
-            headToggle() to rowDp,
-            buttonRow(dimToggle(), handGestureToggle()) to rowDp,
-            closeWindowButton() to rowDp,
-            rotateNowButton() to rowDp,
-            buttonRow(
-                momentary(if (system) "↑ 스크롤" else "↑ 스와이프", if (system) "커서 위치에서 위로 스크롤 (휠 5칸)" else "커서 아래 창 위로 스와이프", textSize = 12f) {
-                    actions.swipeActive(true)
-                },
-                momentary(if (system) "↓ 스크롤" else "↓ 스와이프", if (system) "커서 위치에서 아래로 스크롤 (휠 5칸)" else "커서 아래 창 아래로 스와이프", textSize = 12f) {
-                    actions.swipeActive(false)
-                },
-            ) to rowDp,
-        )
+            ) { sensitivity ->
+                actions.setAirSensitivity(sensitivity)
+                updateSpeedButton(airMouse, SpeedControl.AIR_MOUSE, sensitivity)
+            }
+            null -> null
+        }
+        if (slider != null) add(slider to SLIDER_ROW_DP)
+        add(buttonRow(dimToggle(), headToggle()) to rowDp)
+        add(buttonRow(
+            momentary(if (system) "↑ 스크롤" else "↑ 스와이프", if (system) "커서 위치에서 위로 스크롤 (휠 5칸)" else "커서 아래 창 위로 스와이프", textSize = 12f) {
+                actions.swipeActive(true)
+            },
+            momentary(if (system) "↓ 스크롤" else "↓ 스와이프", if (system) "커서 위치에서 아래로 스크롤 (휠 5칸)" else "커서 아래 창 아래로 스와이프", textSize = 12f) {
+                actions.swipeActive(false)
+            },
+            closeWindowButton(),
+        ) to rowDp)
+        add(rotateNowButton() to rowDp)
+    }
+
+    private fun speedButton(control: SpeedControl, value: Float): TextView {
+        val label = context.getString(control.labelRes)
+        return momentary(label, label, textSize = 12f) {
+            speedControl = if (speedControl == control) null else control
+            requestRender()
+        }.apply {
+            isSelected = speedControl == control
+            if (isSelected) background = rounded(ACTIVE_COLOR, 18f)
+            updateSpeedButton(this, control, value)
+        }
+    }
+
+    private fun updateSpeedButton(button: TextView, control: SpeedControl, value: Float) {
+        val label = context.getString(control.labelRes)
+        val multiplier = multiplierLabel(value)
+        button.text = "$label · $multiplier"
+        button.contentDescription = "$label, $multiplier"
     }
 
     private fun settingsLink(labelRes: Int, open: () -> Unit): View {
@@ -1865,11 +1896,11 @@ class RemoteControllerOverlay(
      * line is kept in [headStatusLine] so [refreshHeadStatus] can follow the IMU without a re-render.
      */
     private fun headToggle(): View = toggleView(
-        "머리 기준 보정 (안경 IMU)",
+        context.getString(R.string.remote_quick_head_compensation),
         "머리 움직임 보정 (안경 IMU)",
         prefs.headCompensation,
         status = headStatusText(),
-        labelSize = 13f,
+        labelSize = 12f,
         keepStatusLine = { headStatusLine = it },
     ) { actions.setHeadCompensation(!prefs.headCompensation) }
 
@@ -1896,23 +1927,6 @@ class RemoteControllerOverlay(
     ) {
         appPrefs.dimAuto = !appPrefs.dimAuto
         DimTileService.refresh(service)
-    }
-
-    /**
-     * Hand tracking gestures on the glasses camera ([Prefs.trackingEnabled]), the same setting as the
-     * app's settings screen, the capture notification's button and the Quick Settings tile
-     * ([HandGestureTileService]); the capture service applies it as it is saved. Re-renders the
-     * panel itself, like [dimToggle].
-     */
-    private fun handGestureToggle(): View = toggleView(
-        "핸드 제스처",
-        "핸드 제스처 (안경 카메라 손 추적)",
-        appPrefs.trackingEnabled,
-        labelSize = 12f,
-    ) {
-        appPrefs.trackingEnabled = !appPrefs.trackingEnabled
-        HandGestureTileService.refresh(service)
-        requestRender()
     }
 
     /**

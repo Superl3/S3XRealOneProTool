@@ -7,6 +7,9 @@
     <string name="remote_action_fov">FOV / DPI</string>
     <string name="remote_action_zones">Zone layout</string>
     <string name="remote_action_display_settings">Resolution / DPI</string>
+    <string name="remote_quick_touchpad_speed">Touchpad speed</string>
+    <string name="remote_quick_air_sensitivity">Air sensitivity</string>
+    <string name="remote_quick_head_compensation">Head compensation</string>
     <string name="remote_air_on_description">Air mouse on. Tap to turn off; hold then release to recenter the cursor.</string>
     <string name="remote_air_off_description">Air mouse off. Tap to turn on; hold then release to recenter the cursor.</string>
     <string name="remote_back_description">Tap: DeX Back. Hold then release: DeX Home.</string>

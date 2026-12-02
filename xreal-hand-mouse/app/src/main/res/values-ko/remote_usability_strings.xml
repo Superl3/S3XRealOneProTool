@@ -7,6 +7,9 @@
     <string name="remote_action_fov">FOV / DPI</string>
     <string name="remote_action_zones">Zone 배치</string>
     <string name="remote_action_display_settings">해상도 / DPI</string>
+    <string name="remote_quick_touchpad_speed">터치패드 속도</string>
+    <string name="remote_quick_air_sensitivity">공중 마우스 감도</string>
+    <string name="remote_quick_head_compensation">머리 기준 보정</string>
     <string name="remote_air_on_description">공중 마우스 켜짐 · 탭 끄기 · 길게 눌렀다 떼기: 커서 리센터</string>
     <string name="remote_air_off_description">공중 마우스 꺼짐 · 탭 켜기 · 길게 눌렀다 떼기: 커서 리센터</string>
     <string name="remote_back_description">탭: DeX 뒤로 · 길게 눌렀다 떼기: DeX 홈</string>
