@@ -45,6 +45,7 @@ interface RemoteActions {
     /** Explicit FOV layout reapply; never changes window order on ordinary app clicks. */
     fun reapplyFovZones(): Boolean = false
     fun openFovZoneSettings(showHelp: Boolean = false, showTuning: Boolean = false): Boolean = false
+    fun arrangeZoneWindows(): Boolean = false
 
     /** One-shot manual picker. Callbacks run on the main thread. */
     fun beginZonePicker(preview: (RemoteZonePreview)->Unit, closed: ()->Unit): Boolean = false

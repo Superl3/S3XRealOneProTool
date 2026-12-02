@@ -1,14 +1,9 @@
 package com.raphael.handmouse.remote
 
 import android.content.Intent
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.os.Bundle
-import android.text.Editable
-import android.text.InputType
 import android.text.TextUtils
-import android.text.TextWatcher
 import android.view.View
 import android.view.WindowInsets
 import android.widget.*
@@ -25,24 +20,20 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     }
 
     private var helpDialog: AlertDialog? = null
-    private lateinit var mode: Spinner
-    private lateinit var width: EditText
-    private lateinit var height: EditText
-    private lateinit var overlap: EditText
-    private lateinit var manual: CheckBox
-    private lateinit var clipTop: CheckBox
-    private lateinit var preview: View
+    private lateinit var draft: FovZones.Config
+    private var requestedCount = 4
+    private lateinit var preview: ZoneLayoutPreview
     private lateinit var status: TextView
     private lateinit var estimate: TextView
-    private lateinit var previewCount: Spinner
-    private lateinit var applyButton: Button
+    private lateinit var countText: TextView
+    private lateinit var countLess: Button
+    private lateinit var countMore: Button
+    private lateinit var overlapText: TextView
     private lateinit var restoreButton: Button
-    private lateinit var saveButton: Button
     private lateinit var scroll: ScrollView
     private lateinit var zoneSection: LinearLayout
     private lateinit var tuningSection: LinearLayout
     private val configControls = mutableListOf<View>()
-    private var lastCount: Int? = null
     private lateinit var tuneChoice: Spinner
     private lateinit var tuneStatus: TextView
     private lateinit var tuneRead: Button
@@ -70,15 +61,20 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private val stateListener: (FovZoneUiState.State) -> Unit = { state ->
         if (::status.isInitialized) {
             status.text = state.message
-            val count = state.taskCount
-            lastCount = count // report only; never replace the user's fixed zone count
             tuneListener(DexTuneUiState.value)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val v = FovZonePrefs.read(this)
+        val saved = FovZonePrefs.read(this)
+        draft = saved.copy(
+            centerWidth = savedInstanceState?.getInt("centerWidth") ?: saved.centerWidth,
+            centerTop = savedInstanceState?.getInt("centerTop", -1) ?: saved.centerTop,
+            centerBottom = savedInstanceState?.getInt("centerBottom", -1) ?: saved.centerBottom,
+            overlapPx = savedInstanceState?.getInt("overlapPx") ?: saved.overlapPx,
+        )
+        requestedCount = FovZonePrefs.manualCount(this)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -88,174 +84,73 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         body.addView(zoneSection)
         body.addView(tuningSection)
         fun text(id: Int, size: Float = 14f) = TextView(this).apply { setText(id); textSize = size }
-        zoneSection.addView(text(R.string.fov_title, 23f))
-        zoneSection.addView(text(R.string.fov_remote_guide))
-        zoneSection.addView(text(R.string.fov_layout_guide))
-        zoneSection.addView(Button(this).apply {
-            setText(R.string.zone_help_title)
-            setOnClickListener { showZoneHelp() }
+        zoneSection.addView(text(R.string.remote_action_zones, 23f))
+        preview = ZoneLayoutPreview(this) { next, commit ->
+            draft = next
+            if (commit) applyDraft() else refreshPreview()
+        }
+        zoneSection.addView(preview, LinearLayout.LayoutParams(-1, dp(204)))
+        configControls += preview
+        countLess = Button(this).apply {
+            text = "−"
+            contentDescription = getString(R.string.zone_count_less)
+            setOnClickListener { changeCount(-1) }
+        }
+        countMore = Button(this).apply {
+            text = "+"
+            contentDescription = getString(R.string.zone_count_more)
+            setOnClickListener { changeCount(1) }
+        }
+        countText = TextView(this).apply {
+            gravity = android.view.Gravity.CENTER
+            textSize = 17f
+        }
+        zoneSection.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(countLess, LinearLayout.LayoutParams(dp(62), dp(48)))
+            addView(countText, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(countMore, LinearLayout.LayoutParams(dp(62), dp(48)))
         })
-        zoneSection.addView(Button(this).apply {
-            setText(R.string.remote_action_display_settings)
-            setOnClickListener { showSection(tuning = true, refresh = true) }
-        })
-        mode = Spinner(this).apply {
-            adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
-                resources.getStringArray(R.array.fov_mode_labels))
-            setSelection(savedInstanceState?.getInt("mode", v.mode.ordinal) ?: v.mode.ordinal)
-            contentDescription = getString(R.string.fov_mode_label)
-            minimumHeight = dp(48)
-        }
-        configControls += mode
-        zoneSection.addView(mode)
-        fun number(labelId: Int, min: Int, max: Int, value: Int, key: String): EditText {
-            val field = EditText(this).apply {
-                id = View.generateViewId()
-                inputType = InputType.TYPE_CLASS_NUMBER
-                setText(savedInstanceState?.getString(key) ?: value.toString())
-                setSingleLine()
-                setSelectAllOnFocus(true)
-                minimumHeight = dp(48)
-            }
-            zoneSection.addView(text(labelId).apply { labelFor = field.id })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val bar = SeekBar(this).apply {
-                this.max = max - min
-                progress = ((field.text.toString().toIntOrNull() ?: value) - min).coerceIn(0, max - min)
-                contentDescription = getString(labelId)
-                minimumHeight = dp(48)
-            }
-            var updating = false
-            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(b: SeekBar, p: Int, fromUser: Boolean) {
-                    if (!fromUser || updating) return
-                    updating = true
-                    field.setText((p + min).toString())
-                    field.error = null
-                    updating = false
-                    refreshPreview()
-                }
-                override fun onStartTrackingTouch(b: SeekBar) = Unit
-                override fun onStopTrackingTouch(b: SeekBar) = Unit
-            })
-            field.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    if (updating) return
-                    val n = s?.toString()?.toIntOrNull()
-                    if (n != null && n in min..max) {
-                        field.error = null
-                        updating = true
-                        bar.progress = n - min
-                        updating = false
-                    } else field.error = getString(R.string.fov_number_range, min, max)
-                    refreshPreview()
-                }
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
-            configControls += field
-            configControls += bar
-            row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(field, LinearLayout.LayoutParams(dp(84), -2))
-            zoneSection.addView(row)
-            return field
-        }
-        width = number(R.string.fov_center_width, 20, 65, v.centerWidth, "width")
-        height = number(R.string.fov_center_height, 25, 75, v.centerHeight, "height")
-        overlap = number(R.string.fov_caption_overlap, 0, 120, v.overlapPx, "overlap")
-        manual = CheckBox(this).apply {
-            setText(R.string.fov_manual_overlap)
-            isChecked = savedInstanceState?.getBoolean("manual", v.manualOverlap) ?: v.manualOverlap
-            minimumHeight = dp(48)
-            setOnCheckedChangeListener { _, _ -> refreshPreview() }
-        }
-        zoneSection.addView(manual)
-        configControls += manual
-        clipTop = CheckBox(this).apply {
-            setText(R.string.fov_clip_top)
-            isChecked = savedInstanceState?.getBoolean("clipTop", v.clipTopCaption) ?: v.clipTopCaption
-            minimumHeight = dp(48)
-            setOnCheckedChangeListener { _, _ -> refreshPreview() }
-        }
-        zoneSection.addView(clipTop)
-        configControls += clipTop
-        zoneSection.addView(text(R.string.fov_clip_guide))
-        zoneSection.addView(text(R.string.fov_preview_count))
-        previewCount = Spinner(this).apply {
-            adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
-                (1..8).map { getString(R.string.fov_window_count, it) })
-            setSelection(savedInstanceState?.getInt("previewCount", FovZonePrefs.manualCount(this@FovZoneSettingsActivity)-1)
-                ?: (FovZonePrefs.manualCount(this@FovZoneSettingsActivity)-1))
-            contentDescription = getString(R.string.fov_preview_count)
-            minimumHeight = dp(48)
-        }
-        lastCount = savedInstanceState?.getInt("lastCount", -1)?.takeIf { it >= 0 }
-        zoneSection.addView(previewCount)
-        configControls += previewCount
-        preview = object : View(this) {
-            private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            override fun onDraw(canvas: Canvas) {
-                val cfg = config() ?: return
-                canvas.drawColor(Color.BLACK)
-                val state = FovZoneUiState.value
-                val work = state.work ?: DexTasks.Bounds(0, 0, 1920, 1024)
-                val layout = ManualZonePlan.layout(work, cfg, previewCount.selectedItemPosition + 1, state.minimum)
-                val clear = FovZones.clearArea(work, cfg)
-                val scale = minOf(this.width.toFloat() / work.width, this.height.toFloat() / work.height)
-                canvas.save()
-                canvas.translate((this.width - work.width * scale) / 2, (this.height - work.height * scale) / 2)
-                canvas.translate(-work.left * scale, -work.top * scale)
-                for ((index, slot) in layout.slots.withIndex()) {
-                    val b = slot.content
-                    p.color = Color.rgb(42, 76, 105)
-                    canvas.drawRect(b.left * scale + 2, b.top * scale + 2, b.right * scale - 2, b.bottom * scale - 2, p)
-                    // Manual moves use the exact slot, without negative or overlapping bounds.
-                    p.color = Color.WHITE
-                    p.textAlign = Paint.Align.CENTER
-                    p.textSize = 12 * resources.displayMetrics.scaledDensity
-                    canvas.drawText((index + 1).toString(), (b.left + b.right) * scale / 2, (b.top + b.bottom) * scale / 2, p)
-                }
-                p.color = Color.rgb(105, 204, 164)
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = 2f
-                canvas.drawRect(clear.left * scale + 1, clear.top * scale + 1,
-                    clear.right * scale - 1, clear.bottom * scale - 1, p)
-                p.style = Paint.Style.FILL
-                canvas.restore()
-            }
-        }
-        zoneSection.addView(preview, LinearLayout.LayoutParams(-1, dp(190)))
         estimate = TextView(this)
         zoneSection.addView(estimate)
-        status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        zoneSection.addView(status)
-        val selectionListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { refreshPreview() }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-        mode.onItemSelectedListener = selectionListener
-        previewCount.onItemSelectedListener = selectionListener
-        applyButton = Button(this).apply {
-            setText(R.string.fov_apply)
-            setOnClickListener {
-                hideKeyboard()
-                val cfg = config()
-                if (cfg == null) { status.setText(R.string.fov_invalid_numbers); return@setOnClickListener }
-                FovZonePrefs.save(this@FovZoneSettingsActivity, cfg, previewCount.selectedItemPosition+1)
-                status.setText(R.string.zone_saved)
+        overlapText = TextView(this)
+        zoneSection.addView(overlapText)
+        zoneSection.addView(SeekBar(this).apply {
+            max = 120
+            progress = draft.overlapPx
+            minimumHeight = dp(48)
+            contentDescription = getString(R.string.zone_overlap_label)
+            configControls += this
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, px: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    draft = draft.copy(overlapPx = px, manualOverlap = true)
+                    refreshPreview()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = applyDraft()
+            })
+        })
+        zoneSection.addView(CheckBox(this).apply {
+            setText(R.string.zone_clip_top_short)
+            isChecked = draft.clipTopCaption
+            configControls += this
+            setOnCheckedChangeListener { _, checked ->
+                draft = draft.copy(clipTopCaption = checked)
+                applyDraft()
             }
-        }
-        zoneSection.addView(applyButton)
+        })
         restoreButton = Button(this).apply {
             setText(R.string.fov_restore_windows)
             setOnClickListener {
                 val service = HandMouseAccessibilityService.instance
-                if (service == null) FovZoneUiState.update {
-                    it.copy(message = getString(R.string.fov_service_required), busy = false)
-                } else service.requestFovZones(true)
+                if (service == null) status.setText(R.string.fov_service_required)
+                else service.requestFovZones(true)
             }
         }
         zoneSection.addView(restoreButton)
+        status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        zoneSection.addView(status)
         tuningSection.addView(text(R.string.fov_tuning_title, 23f))
         tuningSection.addView(text(R.string.fov_tuning_guide))
         tuningSection.addView(Button(this).apply {
@@ -299,15 +194,6 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         tuningSection.addView(tuneRead)
         tuneStatus = TextView(this).apply { setTextIsSelectable(true) }
         tuningSection.addView(tuneStatus)
-        saveButton = Button(this).apply {
-            setText(R.string.fov_save_close)
-            setOnClickListener {
-                val cfg = config()
-                if (cfg == null) status.setText(R.string.fov_invalid_numbers)
-                else { FovZonePrefs.save(this@FovZoneSettingsActivity, cfg, previewCount.selectedItemPosition+1); finish() }
-            }
-        }
-        zoneSection.addView(saveButton)
         scroll = ScrollView(this).apply { addView(body) }
         showSection(savedInstanceState?.getBoolean(EXTRA_SHOW_TUNING) == true)
         trialStatus = TextView(this).apply {
@@ -387,14 +273,10 @@ class FovZoneSettingsActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(EXTRA_SHOW_HELP, helpDialog?.isShowing == true)
-        outState.putInt("mode", mode.selectedItemPosition)
-        outState.putString("width", width.text.toString())
-        outState.putString("height", height.text.toString())
-        outState.putString("overlap", overlap.text.toString())
-        outState.putBoolean("manual", manual.isChecked)
-        outState.putBoolean("clipTop", clipTop.isChecked)
-        outState.putInt("previewCount", previewCount.selectedItemPosition)
-        outState.putInt("lastCount", lastCount ?: -1)
+        outState.putInt("centerWidth", draft.centerWidth)
+        outState.putInt("centerTop", draft.centerTop)
+        outState.putInt("centerBottom", draft.centerBottom)
+        outState.putInt("overlapPx", draft.overlapPx)
         outState.putBoolean(EXTRA_SHOW_TUNING, tuningSection.visibility == View.VISIBLE)
         outState.putInt("tunePreset", tuneChoice.selectedItemPosition)
         outState.putInt("scrollY", scroll.scrollY)
@@ -414,52 +296,45 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    private fun config(): FovZones.Config? {
-        if (!::width.isInitialized || !::height.isInitialized || !::overlap.isInitialized ||
-            !::manual.isInitialized || !::clipTop.isInitialized) return null
-        return FovZones.Config(
-            FovZones.Mode.values().getOrNull(mode.selectedItemPosition) ?: return null,
-            width.text.toString().toIntOrNull() ?: return null,
-            height.text.toString().toIntOrNull() ?: return null,
-            overlap.text.toString().toIntOrNull() ?: return null, manual.isChecked, clipTop.isChecked,
-        ).takeIf { it.valid() }
+    private fun changeCount(delta: Int) {
+        requestedCount = (requestedCount + delta).coerceIn(1, 8)
+        applyDraft()
+    }
+
+    private fun applyDraft() {
+        val config = draft.copy(manualOverlap = true)
+        val changed = config != FovZonePrefs.read(this) || requestedCount != FovZonePrefs.manualCount(this)
+        if (!changed && FovZonePrefs.configured(this)) return
+        draft = config
+        FovZonePrefs.save(this, config, requestedCount)
+        refreshPreview()
+        val service = HandMouseAccessibilityService.instance
+        if (service == null) status.setText(R.string.fov_service_required)
+        else service.requestFovZones(false)
     }
 
     private fun refreshPreview() {
-        if (!::preview.isInitialized || !::estimate.isInitialized || !::previewCount.isInitialized) return
-        val cfg = config()
-        if (::saveButton.isInitialized) {
-            val free = !FovZoneUiState.value.busy && !DexTuneUiState.value.busy && !DexTuneUiState.value.confirming
-            configControls.forEach { it.isEnabled = free }
-            applyButton.isEnabled = free && cfg != null
-            saveButton.isEnabled = free && cfg != null
-            restoreButton.isEnabled = free
-            tuneRead.isEnabled = free
-            tuneTry.isEnabled = free
-            tuneTry1200.isEnabled = free
-            tuneChoice.isEnabled = free
-        }
-        preview.invalidate()
-        if (cfg == null) { estimate.setText(R.string.fov_invalid_numbers); return }
+        if (!::tuneChoice.isInitialized || !::tuneTry1200.isInitialized) return
         val state = FovZoneUiState.value
+        val free = !state.busy && !DexTuneUiState.value.busy && !DexTuneUiState.value.confirming
+        configControls.forEach { it.isEnabled = free }
+        countLess.isEnabled = free && requestedCount > 1
+        countMore.isEnabled = free && requestedCount < 8
+        restoreButton.isEnabled = free
+        tuneRead.isEnabled = free
+        tuneTry.isEnabled = free
+        tuneTry1200.isEnabled = free
+        tuneChoice.isEnabled = free
         val work = state.work ?: DexTasks.Bounds(0, 0, 1920, 1024)
-        val requestedCount = previewCount.selectedItemPosition + 1
-        val layout = ManualZonePlan.layout(work, cfg, requestedCount, state.minimum)
-        val lines = layout.slots.mapIndexed { index, s ->
-            val b = s.content
-            val ratio = String.format(java.util.Locale.US, "%.2f", s.ratio)
-            getString(R.string.fov_slot_estimate, index + 1, b.width, b.height, ratio,
-                getString(if (s.landscape) R.string.fov_landscape else R.string.fov_portrait))
-        }
-        val actualCount = state.taskCount?.let { getString(R.string.fov_last_count, it) }.orEmpty()
-        val source = getString(if (state.work == null) R.string.fov_reference else R.string.fov_measured)
-        val base = getString(R.string.fov_estimate_summary, source, work.width, work.height,
-            state.minimum.width, state.minimum.height, layout.capacity, actualCount)
-        val limit = if (layout.slots.size < requestedCount) {
-            getString(R.string.fov_zone_count_limited, layout.slots.size, requestedCount) + "\n"
-        } else ""
-        estimate.text = base + limit + lines.joinToString("\n")
-        preview.contentDescription = estimate.text
+        val layout = ManualZonePlan.layout(work, draft, requestedCount, state.minimum)
+        countText.text = getString(R.string.fov_window_count, requestedCount)
+        estimate.text = if (layout.slots.size < requestedCount)
+            getString(R.string.zone_available_minimum, layout.slots.size, state.minimum.width, state.minimum.height)
+        else ""
+        estimate.visibility = if (estimate.text.isEmpty()) View.GONE else View.VISIBLE
+        overlapText.text = getString(R.string.zone_overlap_pixels, draft.overlapPx)
+        preview.contentDescription = getString(R.string.zone_preview_description)
+        preview.show(work, draft, layout.slots)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()

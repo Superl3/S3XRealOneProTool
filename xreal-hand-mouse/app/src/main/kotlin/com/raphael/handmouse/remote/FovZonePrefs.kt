@@ -28,6 +28,8 @@ internal object FovZonePrefs {
             overlapPx = p.getInt("overlap_px",60).coerceIn(0,120),
             manualOverlap = p.getBoolean("manual_overlap",false),
             clipTopCaption = p.getBoolean("clip_top_caption",false),
+            centerTop = p.getInt("center_top_percent",-1),
+            centerBottom = p.getInt("center_bottom_percent",-1),
         )
     }
     fun save(c: Context, v: FovZones.Config, zoneCount: Int = manualCount(c)) {
@@ -35,6 +37,7 @@ internal object FovZonePrefs {
         prefs(c).edit().putString("mode",v.mode.name).putInt("center_width",v.centerWidth)
             .putInt("center_height",v.centerHeight).putInt("overlap_px",v.overlapPx)
             .putBoolean("manual_overlap",v.manualOverlap).putBoolean("clip_top_caption",v.clipTopCaption)
+            .putInt("center_top_percent",v.centerTop).putInt("center_bottom_percent",v.centerBottom)
             .putInt("manual_zone_count",zoneCount.coerceIn(1,8))
             .putBoolean("configured",true).apply()
     }

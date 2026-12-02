@@ -13,8 +13,18 @@ internal object FovZones {
         val overlapPx: Int = 60,
         val manualOverlap: Boolean = false,
         val clipTopCaption: Boolean = false,
+        val centerTop: Int = -1,
+        val centerBottom: Int = -1,
     ) {
-        fun valid() = centerWidth in 20..65 && centerHeight in 25..75 && overlapPx in 0..120
+        val hasCustomCenter get() = centerTop >= 0 && centerBottom >= 0
+        fun centerBands(): Pair<Int, Int> {
+            if (hasCustomCenter) return centerTop to centerBottom
+            val band = (100 - centerHeight) / 2
+            return (if (mode == Mode.CENTER) band else 0) to (if (mode != Mode.ALL_CENTER) band else 0)
+        }
+        fun valid() = centerWidth in 20..65 && centerHeight in 25..75 && overlapPx in 0..120 &&
+            ((centerTop == -1 && centerBottom == -1) ||
+                (centerTop in 0..60 && centerBottom in 0..60 && centerTop + centerBottom <= 92))
     }
 
     /** 456 px measured height floor; 518 px is a known accepted width, NOT a measured
@@ -63,13 +73,20 @@ internal object FovZones {
     private fun grid(work: DexTasks.Bounds, config: Config): Grid {
         require(config.valid() && work.width >= 20 && work.height >= 20)
         val center = work.width * config.centerWidth / 100
-        val middle = work.height * config.centerHeight / 100
         val left = work.left + (work.width-center)/2
+        if (config.hasCustomCenter) {
+            val (top, bottom) = config.centerBands()
+            return Grid(listOf(work.left,left,left+center,work.right),
+                listOf(work.top, work.top + work.height * top / 100,
+                    work.bottom - work.height * bottom / 100, work.bottom))
+        }
+        val middle = work.height * config.centerHeight / 100
         val top = work.top + (work.height-middle)/2
         return Grid(listOf(work.left,left,left+center,work.right), listOf(work.top,top,top+middle,work.bottom))
     }
     fun clearArea(work: DexTasks.Bounds, config: Config): DexTasks.Bounds {
         val (x,y) = grid(work,config)
+        if (config.hasCustomCenter) return rect(x[1],y[1],x[2],y[2])
         return rect(x[1],if (config.mode == Mode.CENTER) y[1] else y[0],x[2],
             if (config.mode == Mode.ALL_CENTER) y[3] else y[2])
     }
@@ -95,21 +112,25 @@ internal object FovZones {
             }
             return options
         }
-        val central = when(config.mode) {
+        val central = if (config.hasCustomCenter) {
+            listOf(0,2).filter { y[it] < y[it+1] }
+        } else when(config.mode) {
             Mode.CENTER -> listOf(0,2)
             Mode.UPPER_CENTER -> listOf(2)
             Mode.ALL_CENTER -> emptyList()
-        }.map { i -> Slot("C"+(i+1),rect(x[1],y[i],x[2],y[i+1]),1,i) }
+        }
+        val centerSlots = central.map { i -> Slot("C"+(i+1),rect(x[1],y[i],x[2],y[i+1]),1,i) }
             .filter { minimum.accepts(it.content) }
         val left = sideOptions(0,"L")
         val right = sideOptions(2,"R")
-        val capacity = left.maxOf { it.size } + right.maxOf { it.size } + central.size
+        val capacity = left.maxOf { it.size } + right.maxOf { it.size } + centerSlots.size
         if (count !in 1..capacity) return Layout(emptyList(),capacity,count,minimum)
 
         // Landscape count first, then side use, balance, less portrait distortion, area,
         // upper cells and a deterministic left preference. Ratio describes the visible
         // slot; an overlapped lower task's outer bounds include its covered caption.
-        val compare = compareBy<List<Slot>> { it.count { s -> s.landscape } }
+        val compare = compareBy<List<Slot>> { if (config.hasCustomCenter) it.count { s -> s.column == 1 } else 0 }
+            .thenBy { it.count { s -> s.landscape } }
             .thenBy { it.count { s -> s.column != 1 } }
             .thenBy { -abs(it.count { s -> s.column == 0 }-it.count { s -> s.column == 2 }) }
             .thenBy { it.sumOf { s -> minOf(1.0,s.ratio) } }
@@ -117,7 +138,7 @@ internal object FovZones {
             .thenBy { -it.sumOf { s -> s.content.top.toLong() } }
             .thenBy { it.count { s -> s.column == 0 } }
         var best: List<Slot>? = null
-        val centerOptions = subsets(central)
+        val centerOptions = subsets(centerSlots)
         for (a in left) for (b in right) for (cc in centerOptions) {
             if (a.size+b.size+cc.size != count) continue
             val candidate = a+b+cc
@@ -133,12 +154,15 @@ internal object FovZones {
 
     fun plan(work: DexTasks.Bounds, config: Config, tasks: List<DexTasks.Task>,
              minimum: Minimum = Minimum(), topCaption: (DexTasks.Task) -> Int = { 0 },
+             fixedSlots: List<Slot>? = null,
              caption: (DexTasks.Task) -> Int): List<Placement> {
         require(tasks.map { it.id }.distinct().size == tasks.size)
         val ordered = tasks.sortedBy { it.id }
-        val layout = layout(work,config,ordered.size,minimum)
-        require(layout.feasible) { layout.failure() }
-        val slots = layout.slots
+        val slots = fixedSlots ?: layout(work,config,ordered.size,minimum).let {
+            require(it.feasible) { it.failure() }
+            it.slots
+        }
+        require(slots.size == ordered.size)
         val result = ordered.zip(slots).map { (task,slot) ->
             val above = slots.singleOrNull { it.column == slot.column && it.content.bottom == slot.content.top &&
                 it.content.left == slot.content.left && it.content.right == slot.content.right }

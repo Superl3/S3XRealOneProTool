@@ -67,16 +67,28 @@ class FovZoneRunnerTest {
             error("Unexpected command: "+args.joinToString(" "))
         }
 
-        fun run(work: DexTasks.Bounds, cfg: FovZones.Config, min: FovZones.Minimum, restore: Boolean = false) {
+        fun run(work: DexTasks.Bounds, cfg: FovZones.Config, min: FovZones.Minimum,
+                restore: Boolean = false, count: Int? = null) {
             result = ""
             FovZoneRunner(displayId=22,work=work,config=cfg,minimum=min,session=session,
                 ownPackage="test.own",command=::command,
                 layers={ list -> list.associate { it.id to layers.getValue(it.id) } },
                 live={ alive },later={ delay, next -> if (delay < 10_000) next() },
                 log={},complete={ status, ids -> result=status; changed=ids },
-                onLearn={ learned=it }).run(restore)
+                onLearn={ learned=it },configuredCount=count).run(restore)
             assertTrue("runner must complete",result.isNotEmpty())
         }
+    }
+
+    @Test fun configuredBatchUsesSixSlotsAndLeavesExtraWindowsUntouched() {
+        val f = Fake(7)
+        f.run(work, cfg.copy(centerWidth=46, centerTop=46, centerBottom=46,
+            overlapPx=48, manualOverlap=true), minimum, count=6)
+        assertTrue(f.result.contains("BOUNDS_VERIFIED"))
+        assertEquals(f.original[1], f.tasks[1])
+        assertEquals(setOf(2,3,4,5,6,7), f.changed)
+        assertEquals(512-48,f.tasks.getValue(4).bounds.top)
+        assertTrue(f.result.contains("미배치 1개"))
     }
 
     @Test fun impossibleFiveSixAndNarrowColumnsNeverMutate() {

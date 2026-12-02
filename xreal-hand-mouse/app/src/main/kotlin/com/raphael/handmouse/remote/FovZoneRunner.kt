@@ -19,6 +19,7 @@ internal class FovZoneRunner(
     private val complete: (String,Set<Int>)->Unit,
     private val onTaskCount: (Int)->Unit = {},
     private val onLearn: (FovZones.Minimum)->Unit = {},
+    private val configuredCount: Int? = null,
 ) {
     private val changed = linkedSetOf<Int>()
     private var finished = false
@@ -27,12 +28,17 @@ internal class FovZoneRunner(
     private var missingOriginals = 0
     private var focusUnavailable = false
     private var topClipClamped = false
+    private var initialTasks = emptySet<Int>()
+    private var selectedCount = 0
 
     private fun finish(status: String) {
         if (finished) return
         finished = true
         log("FOV $status changed=$changed")
-        complete("FOV: $status",changed.toSet())
+        val remaining = initialTasks.size - selectedCount
+        val suffix = if (configuredCount != null && status.startsWith("BOUNDS_VERIFIED") && remaining > 0)
+            " · 미배치 ${remaining}개" else ""
+        complete("FOV: $status$suffix",changed.toSet())
     }
     private fun valid() = !finished && live()
     private fun call(args: Array<String>, callback: (Int,String)->Unit) {
@@ -79,21 +85,27 @@ internal class FovZoneRunner(
                 return@read
             }
             val tasks = apps(snap)
+            initialTasks = tasks.map { it.id }.toSet()
             onTaskCount(tasks.size)
             if (tasks.isEmpty()) { finish("NO_APP_WINDOWS"); return@read }
-            val layout = FovZones.layout(work,config,tasks.size,minimum)
+            val layout = configuredCount?.let { ManualZonePlan.layout(work,config,it,minimum) }
+                ?: FovZones.layout(work,config,tasks.size,minimum)
             log("Preflight requested=${tasks.size} capacity=${layout.capacity} minimum=$minimum")
-            if (!layout.feasible) { finish(layout.failure()); return@read }
-            if (layers(tasks).size != tasks.size) { finish("AMBIGUOUS_WINDOW_LIST"); return@read }
+            if (layout.slots.isEmpty()) { finish(layout.failure()); return@read }
+            val stack = layers(tasks)
+            if (stack.size != tasks.size) { finish("AMBIGUOUS_WINDOW_LIST"); return@read }
             session.retainTasks(tasks)
-            if (config.overlapPx == 0) prepare(tasks, emptyList())
+            val selected = tasks.sortedByDescending { stack[it.id] }.take(layout.slots.size)
+            selectedCount = selected.size
+            val slots = layout.slots.take(selected.size)
+            if (config.overlapPx == 0) prepare(selected, slots, emptyList())
             else call(SystemCursorQuery.COMMAND) { code, output ->
                 val frames = if (code == 0) SystemCursorQuery.parse(output,displayId).decorFrames else emptyList()
-                prepare(tasks,frames)
+                prepare(selected,slots,frames)
             }
         }
     }
-    private fun prepare(tasks: List<DexTasks.Task>, frames: List<SystemCursorQuery.Frame>) {
+    private fun prepare(tasks: List<DexTasks.Task>, slots: List<FovZones.Slot>, frames: List<SystemCursorQuery.Frame>) {
         val heights = tasks.associate { t ->
             val measured = SystemCursorQuery.captionHeight(t,frames)
             if (measured != null) session.rememberCaption(t,measured)
@@ -103,8 +115,11 @@ internal class FovZoneRunner(
             t.id to known
         }
         val plan = try {
-            FovZones.plan(work,config,tasks,minimum,topCaption={ heights[it.id] ?: 0 }) {
-                heights[it.id] ?: if (config.manualOverlap) config.overlapPx else 0
+            FovZones.plan(work,config,tasks,minimum,
+                topCaption={ heights[it.id] ?: if (config.manualOverlap) config.overlapPx else 0 },
+                fixedSlots=slots) {
+                if (config.manualOverlap && configuredCount != null) config.overlapPx else
+                    heights[it.id] ?: if (config.manualOverlap) config.overlapPx else 0
             }.toMutableList()
         } catch (_: Exception) { finish("INVALID_LAYOUT"); return }
         captionMissing = config.overlapPx > 0 && plan.any { p ->
@@ -119,7 +134,7 @@ internal class FovZoneRunner(
         val p = plan[index]
         read { snap ->
             val current = same(snap,p.task)
-            if (current == null || apps(snap).map { it.id }.toSet() != plan.map { it.task.id }.toSet()) {
+            if (current == null || apps(snap).map { it.id }.toSet() != initialTasks) {
                 finish("TASK_SET_CHANGED · 복원 필요"); return@read
             }
             if (current.bounds == p.bounds) { resizeNext(plan,index+1); return@read }
@@ -161,7 +176,7 @@ internal class FovZoneRunner(
         if (index == order.size) { verifyFinal(plan); return }
         val p = order[index]
         read { report ->
-            if (apps(report).map { it.id }.toSet() != plan.map { it.task.id }.toSet() ||
+            if (apps(report).map { it.id }.toSet() != initialTasks ||
                 same(report,p.task)?.bounds != p.bounds) { finish("GEOMETRY_CHANGED · 복원 필요"); return@read }
             call(DexTasks.focusCommand(p.task.id)) { code, output ->
                 log("FOCUS task=${p.task.id} exit=$code output=${output.trim().take(300)}")
@@ -172,7 +187,7 @@ internal class FovZoneRunner(
     }
     private fun verifyFinal(plan: List<FovZones.Placement>) {
         read { report ->
-            if (apps(report).map { it.id }.toSet() != plan.map { it.task.id }.toSet() ||
+            if (apps(report).map { it.id }.toSet() != initialTasks ||
                 plan.any { same(report,it.task)?.bounds != it.bounds }) {
                 finish("GEOMETRY_CHANGED · 복원 필요"); return@read
             }

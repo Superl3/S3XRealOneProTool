@@ -1011,6 +1011,8 @@ class RemoteDexController(
         return false
     }
 
+    override fun arrangeZoneWindows(): Boolean = applyFovZones(restore = false)
+
     internal fun applyFovZones(restore: Boolean): Boolean {
         val s = bounds() ?: return rejectFov("FOV: 외부 화면 없음")
         if (!isAuraDex(s)) return rejectFov("FOV: Aura 물리 DeX 화면 확인 불가")
@@ -1041,6 +1043,7 @@ class RemoteDexController(
         val runner = FovZoneRunner(
             displayId = s.displayId, work = work, config = FovZonePrefs.read(service), minimum = minimum,
             session = fovSession, ownPackage = service.packageName,
+            configuredCount = FovZonePrefs.manualCount(service),
             command = { argv, callback -> bridge.runCommandIf(argv, ::live, callback) },
             layers = { windows.fovLayers(s.displayId, it) },
             live = ::live, later = { delay, action -> mainHandler.postDelayed({ action() }, delay) },

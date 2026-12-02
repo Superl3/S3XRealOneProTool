@@ -1177,7 +1177,10 @@ class RemoteControllerOverlay(
             marginStart = dp(margin)
         })
         overlays += more
-        val dexSettings = settingsButton("DeX")
+        val dexSettings = settingsButton(context.getString(R.string.remote_settings_label)).apply {
+            textSize = 12f
+        }
+        val compactSettings = settingsButton("⚙")
         addView(dexSettings, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
             topMargin = dp(margin)
             marginStart = dp(PAD_BUTTON_DP + 2 * margin)
@@ -1185,15 +1188,23 @@ class RemoteControllerOverlay(
         overlays += dexSettings
         val toolbarWidth = dp(4 * PAD_BUTTON_DP + 5 * margin)
         addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
-            dexSettings.visibility = if (right - left >= toolbarWidth) View.VISIBLE else View.INVISIBLE
+            val hasRoom = right - left >= toolbarWidth
+            dexSettings.visibility = if (hasRoom) View.VISIBLE else View.INVISIBLE
+            compactSettings.visibility = if (hasRoom) View.GONE else View.VISIBLE
         }
-        val menu = menuPopup()
+        val menu = menuPopup(compactSettings)
         addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
             topMargin = dp(PAD_ROW_DP)
             marginStart = dp(margin)
         })
         overlays += menu
         menuPopup = menu
+        val rotate = rotateNowButton()
+        addView(rotate, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.BOTTOM or Gravity.START).apply {
+            bottomMargin = dp(margin)
+            marginStart = dp(margin)
+        })
+        overlays += rotate
         // The transient rotation chip
         // uses its own bottom-centre slot rather than overlapping the air mouse.
         val chip = rotateChipView()
@@ -1249,7 +1260,7 @@ class RemoteControllerOverlay(
     }
 
     /** Opens or closes the settings sheet; filled with the accent while it is open. */
-    private fun settingsButton(label: String): View =
+    private fun settingsButton(label: String): TextView =
         padButton(
             label,
             context.getString(if (settingsOpen) R.string.remote_settings_close else R.string.remote_settings_open),
@@ -1354,7 +1365,7 @@ class RemoteControllerOverlay(
      * behave as the dock always did ([dockButton]). Every landing on it marks the touch as the menu's
      * ([menuTouch]); its gaps take the touch too, so nothing on it reaches the touchpad.
      */
-    private fun menuPopup(): LinearLayout = object : LinearLayout(context) {
+    private fun menuPopup(settings: View): LinearLayout = object : LinearLayout(context) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) menuTouch = true
             return super.dispatchTouchEvent(ev)
@@ -1367,7 +1378,7 @@ class RemoteControllerOverlay(
         visibility = View.GONE
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf(keyboardButton(), settingsButton("⚙"), handednessButton()).forEachIndexed { i, button ->
+            listOf(keyboardButton(), settings, handednessButton()).forEachIndexed { i, button ->
                 addView(button, LinearLayout.LayoutParams(dp(MENU_ITEM_DP), dp(MENU_ITEM_DP)).apply {
                     if (i > 0) marginStart = dp(4)
                 })
@@ -1446,10 +1457,12 @@ class RemoteControllerOverlay(
      * tap reaches the hold in hand, instead of a chain of taps through re-anchoring layouts.
      */
     private fun rotateNowButton(): View =
-        momentary("↻ 지금 방향", "패널을 지금 쥔 방향으로 돌리기 (방향을 읽을 수 없으면 시계 방향 90°)", textSize = 11f) {
-            val sensed = orientationTracker.sensedHold
-            applyPanelHold(PanelOrientationMath.manualHold(prefs.panelHold, sensed), "manual (sensed=$sensed)")
-        }.apply { text = "↻\n지금 방향" }
+        padButton("↻", context.getString(R.string.remote_rotate_description)).also { button ->
+            tapOrHold(button, "rotate", {
+                val sensed = orientationTracker.sensedHold
+                applyPanelHold(PanelOrientationMath.manualHold(prefs.panelHold, sensed), "manual (sensed=$sensed)")
+            }) { false }
+        }
 
     /**
      * Turns the panel to [hold], the user's explicit choice ([how] says which control, for the log).
@@ -1492,15 +1505,6 @@ class RemoteControllerOverlay(
         mainHandler.removeCallbacks(suggestionTick)
         suggestion.nextDeadline()?.let { mainHandler.postAtTime(suggestionTick, it) }
     }
-
-    // Destructive action only on the dedicated, clearly labelled button after a real long hold.
-    private fun closeWindowButton(): View =
-        railButton(R.drawable.ic_remote_close, context.getString(R.string.remote_action_close),
-            context.getString(R.string.remote_close_description),
-            { Toast.makeText(context,R.string.remote_close_hint,Toast.LENGTH_SHORT).show() }) {
-            actions.closeActive()
-            true
-        }.apply { setTextColor(Color.rgb(255,150,150)) }
 
     private fun backButton(): View =
         railButton(R.drawable.ic_remote_back, context.getString(R.string.remote_action_back),
@@ -1555,13 +1559,16 @@ class RemoteControllerOverlay(
         return ok
     }
 
-    private fun zoneButton(): View = railButton(R.drawable.ic_remote_zone,
-        context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
-        context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
-        { toggleZonePicker() }).apply {
+    private fun zoneButton(): View {
+        val arrange: (() -> Boolean)? = if (zoneMode) null else actions::arrangeZoneWindows
+        return railButton(R.drawable.ic_remote_zone,
+            context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
+            context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
+            { toggleZonePicker() }, hold = arrange).apply {
             if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
             isEnabled=!zoneMoving
         }
+    }
 
     private fun zoneHelpButton(): View = textButton(context.getString(R.string.zone_help_short)).apply {
         textSize = 10f
@@ -1759,7 +1766,6 @@ class RemoteControllerOverlay(
     }
 
     private fun settingsRows(rowDp: Int): List<Pair<View, Int>> = buildList {
-        val system = actions.systemCursorActive
         add(buttonRow(
             settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
             settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
@@ -1791,16 +1797,6 @@ class RemoteControllerOverlay(
         }
         if (slider != null) add(slider to SLIDER_ROW_DP)
         add(buttonRow(dimToggle(), headToggle()) to rowDp)
-        add(buttonRow(
-            momentary(if (system) "↑ 스크롤" else "↑ 스와이프", if (system) "커서 위치에서 위로 스크롤 (휠 5칸)" else "커서 아래 창 위로 스와이프", textSize = 12f) {
-                actions.swipeActive(true)
-            },
-            momentary(if (system) "↓ 스크롤" else "↓ 스와이프", if (system) "커서 위치에서 아래로 스크롤 (휠 5칸)" else "커서 아래 창 아래로 스와이프", textSize = 12f) {
-                actions.swipeActive(false)
-            },
-            closeWindowButton(),
-        ) to rowDp)
-        add(rotateNowButton() to rowDp)
     }
 
     private fun speedButton(control: SpeedControl, value: Float): TextView {
