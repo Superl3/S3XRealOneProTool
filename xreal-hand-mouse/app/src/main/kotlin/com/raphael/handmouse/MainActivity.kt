@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     private lateinit var btnGrantPermissions: Button
     private lateinit var btnStartCapture: Button
     private var pendingUsbPermissionDeviceName: String? = null
+    private var pendingUsbPermissionRequestId = 0
     private var pendingUsbPermissionUserInitiated = false
     private var startAfterCameraPermission = false
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -96,8 +97,9 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     }
     private val usbPermissionTimeoutRunnable = Runnable {
         pendingUsbPermissionDeviceName?.let { deviceName ->
-            UsbPermissionRequests.finish(deviceName)
+            UsbPermissionRequests.cancel(deviceName, pendingUsbPermissionRequestId)
             pendingUsbPermissionDeviceName = null
+            pendingUsbPermissionRequestId = 0
             pendingUsbPermissionUserInitiated = false
             appendLog("USB permission timed out. Tap Connect to retry.")
             updateConnectionButtons()
@@ -194,17 +196,23 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             if (intent.action != ACTION_MAIN_USB_PERMISSION) return
             val callbackDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
             val pendingName = pendingUsbPermissionDeviceName
-            UsbPermissionRequests.finish(callbackDevice?.deviceName ?: pendingName)
-            if (pendingName == null || callbackDevice?.deviceName != pendingName) {
+            val callbackId = intent.getIntExtra(UsbPermissionRequests.EXTRA_REQUEST_ID, 0)
+            if (!UsbPermissionRequests.complete(pendingName, pendingUsbPermissionRequestId, callbackDevice?.deviceName, callbackId)) {
                 appendLog("Ignoring USB response from an earlier device")
                 return
             }
             pendingUsbPermissionDeviceName = null
+            pendingUsbPermissionRequestId = 0
             val userInitiated = pendingUsbPermissionUserInitiated
             pendingUsbPermissionUserInitiated = false
             uiHandler.removeCallbacks(usbPermissionTimeoutRunnable)
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-            if (granted) {
+            val usb = getSystemService(Context.USB_SERVICE) as UsbManager
+            val liveDevice = callbackDevice?.let { cb ->
+                usb.deviceList[cb.deviceName]?.takeIf { it.deviceId == cb.deviceId &&
+                    it.vendorId == cb.vendorId && it.productId == cb.productId }
+            }
+            if (granted && liveDevice != null && usb.hasPermission(liveDevice)) {
                 appendLog("Glasses USB permission granted — starting capture")
                 EyeCaptureService.getInstance()?.onUsbPermissionResolved()
                 startCaptureService(userInitiated)
@@ -601,30 +609,36 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         if (userInitiated) {
             // A previous automatic attempt may have lost its USB permission callback behind DeX.
             // A button press explicitly starts a fresh request for this enumeration.
-            pendingUsbPermissionDeviceName?.let { UsbPermissionRequests.finish(it) }
+            UsbPermissionRequests.cancel(pendingUsbPermissionDeviceName, pendingUsbPermissionRequestId)
             pendingUsbPermissionDeviceName = null
+            pendingUsbPermissionRequestId = 0
             pendingUsbPermissionUserInitiated = false
             uiHandler.removeCallbacks(usbPermissionTimeoutRunnable)
-            UsbPermissionRequests.finish(glasses.deviceName)
         }
         if (!usb.hasPermission(glasses)) {
-            if (!UsbPermissionRequests.begin(glasses.deviceName)) {
+            val requestId = UsbPermissionRequests.beginRequest(glasses.deviceName)
+            if (requestId == null) {
                 appendLog("USB permission already requested for this connection; waiting for a response")
                 return
             }
             pendingUsbPermissionDeviceName = glasses.deviceName
+            pendingUsbPermissionRequestId = requestId
             pendingUsbPermissionUserInitiated = userInitiated
             uiHandler.removeCallbacks(usbPermissionTimeoutRunnable)
             uiHandler.postDelayed(usbPermissionTimeoutRunnable, USB_PERMISSION_TIMEOUT_MS)
             appendLog("Requesting glasses USB permission...")
             btnStartCapture.isEnabled = false
-            val intent = Intent(ACTION_MAIN_USB_PERMISSION).apply { setPackage(packageName) }
+            val intent = Intent(ACTION_MAIN_USB_PERMISSION).apply {
+                setPackage(packageName)
+                putExtra(UsbPermissionRequests.EXTRA_REQUEST_ID, requestId)
+            }
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             try {
-                usb.requestPermission(glasses, PendingIntent.getBroadcast(this, 3, intent, flags))
+                usb.requestPermission(glasses, PendingIntent.getBroadcast(this, requestId, intent, flags))
             } catch (e: Exception) {
-                UsbPermissionRequests.finish(glasses.deviceName)
+                UsbPermissionRequests.cancel(glasses.deviceName, requestId)
                 pendingUsbPermissionDeviceName = null
+                pendingUsbPermissionRequestId = 0
                 pendingUsbPermissionUserInitiated = false
                 uiHandler.removeCallbacks(usbPermissionTimeoutRunnable)
                 updateConnectionButtons()
@@ -633,6 +647,10 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             return
         }
         UsbPermissionRequests.finish(glasses.deviceName)
+        pendingUsbPermissionDeviceName = null
+        pendingUsbPermissionRequestId = 0
+        pendingUsbPermissionUserInitiated = false
+        uiHandler.removeCallbacks(usbPermissionTimeoutRunnable)
         startCaptureService(userInitiated)
     }
 

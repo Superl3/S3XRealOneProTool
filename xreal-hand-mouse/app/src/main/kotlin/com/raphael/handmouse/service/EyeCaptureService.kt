@@ -30,6 +30,8 @@ import com.raphael.handmouse.BuildConfig
 import com.raphael.handmouse.MainActivity
 import com.raphael.handmouse.R
 import com.raphael.handmouse.capture.AuraCameraPolicy
+import com.raphael.handmouse.capture.auraUvcAvailability
+import com.raphael.handmouse.capture.failureResource
 import com.raphael.handmouse.capture.GlassesConnection
 import com.raphael.handmouse.capture.UsbPermissionRequests
 import com.raphael.handmouse.capture.HevcDecoder
@@ -659,6 +661,7 @@ class EyeCaptureService : Service() {
     // por frame viraria spam. Tocado só na thread do decoder MJPEG.
     private var loggedMjpegStrideFallback = false
     private var pendingCameraDevice: android.hardware.usb.UsbDevice? = null
+    private var pendingCameraPermissionRequestId = 0
 
     // Guarda de idempotência: startPipeline()/stopPipeline() nunca duplicam/duplo-liberam
     // recursos de sessão, mesmo se onStartCommand for chamado de novo com o pipeline já ativo
@@ -740,14 +743,19 @@ class EyeCaptureService : Service() {
             if (intent.action != ACTION_CAMERA_USB_PERMISSION) return
             val callbackDevice = usbDeviceFrom(intent)
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            val callbackId = intent.getIntExtra(UsbPermissionRequests.EXTRA_REQUEST_ID, 0)
             controlHandler.post {
-                UsbPermissionRequests.finish(callbackDevice?.deviceName ?: pendingCameraDevice?.deviceName)
-                val device = pendingCameraDevice
-                if (device == null || (callbackDevice != null && device.deviceName != callbackDevice.deviceName)) return@post
+                val device = pendingCameraDevice ?: return@post
+                if (!UsbPermissionRequests.complete(device.deviceName, pendingCameraPermissionRequestId,
+                        callbackDevice?.deviceName, callbackId)) return@post
                 pendingCameraDevice = null
+                pendingCameraPermissionRequestId = 0
                 if (!pipelineActive) return@post
-                if (granted) {
-                    uvcCameraHelper.startStream(device)
+                val usb = getSystemService(Context.USB_SERVICE) as UsbManager
+                val liveDevice = usb.deviceList[device.deviceName]?.takeIf { it.deviceId == device.deviceId &&
+                    it.vendorId == device.vendorId && it.productId == device.productId }
+                if (granted && liveDevice != null && usb.hasPermission(liveDevice)) {
+                    uvcCameraHelper.startStream(liveDevice)
                 } else {
                     setState(PipelineState.ERROR, "Camera USB permission denied")
                 }
@@ -1164,16 +1172,15 @@ class EyeCaptureService : Service() {
         val aura = getSystemService(UsbManager::class.java).deviceList.values.singleOrNull {
             AuraCameraPolicy.isAura(it.vendorId, it.productId)
         }
-        if (aura != null && (0 until aura.interfaceCount).none {
-                val intf = aura.getInterface(it)
-                intf.interfaceClass == 14 && intf.interfaceSubclass == 2
-            }) {
+        val availability = aura?.let(::auraUvcAvailability)
+        if (availability != null && availability != AuraCameraPolicy.UvcAvailability.BULK_CANDIDATE) {
+            log("Aura UVC preflight: $availability; no camera activation attempted")
             waitingForUsbReattach = true
             controlHandler.removeCallbacks(streamRestartRunnable)
             controlHandler.removeCallbacks(findCameraRunnable)
             stopRecording()
             releaseWakeLock()
-            setState(PipelineState.ERROR, getString(R.string.aura_direct_camera_unavailable))
+            setState(PipelineState.ERROR, getString(availability.failureResource()))
             return
         }
         acquireWakeLock()
@@ -1224,8 +1231,9 @@ class EyeCaptureService : Service() {
     private fun stopPipeline() {
         if (!pipelineActive) return
         pipelineActive = false
-        UsbPermissionRequests.finish(pendingCameraDevice?.deviceName)
+        UsbPermissionRequests.cancel(pendingCameraDevice?.deviceName, pendingCameraPermissionRequestId)
         pendingCameraDevice = null
+        pendingCameraPermissionRequestId = 0
 
         // Cancela o retry de scan ANTES de mais nada — sem isto, um retry já agendado podia
         // disparar depois do teardown e recriar estado parcial (achado C1: "a 2s retry loop is
@@ -1378,25 +1386,33 @@ class EyeCaptureService : Service() {
         if (usbManager.hasPermission(device)) {
             UsbPermissionRequests.finish(device.deviceName)
             pendingCameraDevice = null
+            pendingCameraPermissionRequestId = 0
             uvcCameraHelper.startStream(device)
         } else {
             setState(PipelineState.REQUESTING_CAMERA_PERMISSION, "Requesting USB permission (2/2)...")
-            if (pendingCameraDevice?.deviceName == device.deviceName) {
+            if (UsbPermissionRequests.active(device.deviceName, pendingCameraPermissionRequestId) &&
+                pendingCameraDevice?.deviceName == device.deviceName) {
                 Log.d(TAG, "Camera USB permission already pending for ${device.deviceName}")
                 return
             }
-            if (!UsbPermissionRequests.begin(device.deviceName)) {
+            val requestId = UsbPermissionRequests.beginRequest(device.deviceName)
+            if (requestId == null) {
                 setState(PipelineState.ERROR, getString(R.string.conn_usb_permission_busy))
                 return
             }
             pendingCameraDevice = device
-            val permIntent = Intent(ACTION_CAMERA_USB_PERMISSION).apply { setPackage(packageName) }
+            pendingCameraPermissionRequestId = requestId
+            val permIntent = Intent(ACTION_CAMERA_USB_PERMISSION).apply {
+                setPackage(packageName)
+                putExtra(UsbPermissionRequests.EXTRA_REQUEST_ID, requestId)
+            }
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             try {
-                usbManager.requestPermission(device, PendingIntent.getBroadcast(this, 1, permIntent, flags))
+                usbManager.requestPermission(device, PendingIntent.getBroadcast(this, requestId, permIntent, flags))
             } catch (e: Exception) {
-                UsbPermissionRequests.finish(device.deviceName)
+                UsbPermissionRequests.cancel(device.deviceName, requestId)
                 pendingCameraDevice = null
+                pendingCameraPermissionRequestId = 0
                 setState(PipelineState.ERROR, "Camera USB permission request failed: ${e.message}")
             }
         }

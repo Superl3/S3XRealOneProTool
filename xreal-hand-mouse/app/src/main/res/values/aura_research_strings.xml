@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aura_direct_unsupported_endpoint">Aura exposes a video interface, but no supported bulk IN endpoint at alternate setting 0. No camera configuration was sent. Reconnect to inspect a new enumeration.</string>
+</resources>

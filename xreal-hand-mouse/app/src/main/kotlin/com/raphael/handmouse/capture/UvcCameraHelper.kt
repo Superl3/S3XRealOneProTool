@@ -358,6 +358,13 @@ class UvcCameraHelper(private val context: Context) {
         }
         listener?.onLog("Opening camera device...")
 
+        if (aura) {
+            val availability = auraUvcAvailability(device)
+            if (availability != AuraCameraPolicy.UvcAvailability.BULK_CANDIDATE) {
+                listener?.onError(context.getString(availability.failureResource()))
+                return
+            }
+        }
         val conn = usbManager.openDevice(device)
         if (conn == null) {
             listener?.onError("Failed to open USB device")
@@ -398,7 +405,7 @@ class UvcCameraHelper(private val context: Context) {
         }
 
         if (vsIface == null || videoEndpoint == null) {
-            listener?.onError(if (aura) "Aura has no bulk IN UVC endpoint on alternate 0; use the puck Camera2 path" else "No UVC streaming endpoint found")
+            listener?.onError(if (aura) "Aura USB enumeration has no supported bulk IN UVC endpoint on alternate 0" else "No UVC streaming endpoint found")
             conn.close()
             streamingConnection = null
             return

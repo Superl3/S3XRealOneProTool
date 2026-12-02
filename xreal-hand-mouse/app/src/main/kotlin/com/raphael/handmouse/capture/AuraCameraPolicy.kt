@@ -9,6 +9,19 @@ object AuraCameraPolicy {
     /** The legacy HID USB-configuration sequence is verified only for Gina, never for Aura. */
     fun permitsLegacyCameraControl(vid: Int, pid: Int) = vid == 0x3318 && pid == 0x0436
 
+    /** Presence of a VideoStreaming descriptor is not evidence of a supported data path. */
+    enum class UvcAvailability { NOT_EXPOSED, UNSUPPORTED_ENDPOINT, BULK_CANDIDATE }
+    data class InterfaceShape(val interfaceClass: Int, val subclass: Int, val alternate: Int, val bulkIn: Boolean)
+
+    fun uvcAvailability(interfaces: List<InterfaceShape>): UvcAvailability {
+        val video = interfaces.filter { it.interfaceClass == 14 && it.subclass == 2 }
+        return when {
+            video.isEmpty() -> UvcAvailability.NOT_EXPOSED
+            video.any { it.alternate == 0 && it.bulkIn } -> UvcAvailability.BULK_CANDIDATE
+            else -> UvcAvailability.UNSUPPORTED_ENDPOINT
+        }
+    }
+
     fun isPuck(manufacturer: String, model: String): Boolean =
         manufacturer.equals("Google", ignoreCase = true) &&
             (model.equals("Aura", ignoreCase = true) || model.equals("Android XR Puck", ignoreCase = true))

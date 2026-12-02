@@ -88,6 +88,7 @@ class GlassesConnection(private val context: Context) {
     @Volatile private var device: UsbDevice? = null
     @Volatile private var connectedDeviceName: String? = null
     @Volatile private var pendingPermissionDeviceName: String? = null
+    @Volatile private var pendingPermissionRequestId = 0
     var listener: Listener? = null
     @Volatile var isConnected = false
         private set
@@ -100,14 +101,20 @@ class GlassesConnection(private val context: Context) {
             if (intent.action == ACTION_USB_PERMISSION) {
                 val callbackDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                 val pendingName = pendingPermissionDeviceName
-                UsbPermissionRequests.finish(callbackDevice?.deviceName ?: pendingName)
-                if (pendingName != null && callbackDevice != null && callbackDevice.deviceName != pendingName) return
+                val callbackId = intent.getIntExtra(UsbPermissionRequests.EXTRA_REQUEST_ID, 0)
+                if (!UsbPermissionRequests.complete(pendingName, pendingPermissionRequestId, callbackDevice?.deviceName, callbackId)) return
                 pendingPermissionDeviceName = null
+                pendingPermissionRequestId = 0
                 val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                if (granted) {
+                val liveDevice = callbackDevice?.let { cb ->
+                    usbManager.deviceList[cb.deviceName]?.takeIf { it.deviceId == cb.deviceId &&
+                        it.vendorId == cb.vendorId && it.productId == cb.productId }
+                }
+                if (granted && liveDevice != null && usbManager.hasPermission(liveDevice) &&
+                    device?.deviceName == liveDevice.deviceName) {
                     listener?.onLog("USB permission granted")
-                    device?.takeIf { it.deviceName == (callbackDevice?.deviceName ?: pendingName) && usbManager.hasPermission(it) }
-                        ?.let { onDeviceReady(it) }
+                    device = liveDevice
+                    onDeviceReady(liveDevice)
                 } else {
                     listener?.onError("USB permission denied")
                 }
@@ -151,21 +158,28 @@ class GlassesConnection(private val context: Context) {
                 if (usbManager.hasPermission(dev)) {
                     UsbPermissionRequests.finish(dev.deviceName)
                     pendingPermissionDeviceName = null
+                    pendingPermissionRequestId = 0
                     onDeviceReady(dev)
                 } else {
-                    if (!UsbPermissionRequests.begin(dev.deviceName)) {
+                    val requestId = UsbPermissionRequests.beginRequest(dev.deviceName)
+                    if (requestId == null) {
                         listener?.onError(context.getString(R.string.conn_usb_permission_busy))
                         return
                     }
                     pendingPermissionDeviceName = dev.deviceName
+                    pendingPermissionRequestId = requestId
                     listener?.onLog("Requesting USB permission (1/2)...")
-                    val intent = Intent(ACTION_USB_PERMISSION).apply { setPackage(context.packageName) }
+                    val intent = Intent(ACTION_USB_PERMISSION).apply {
+                        setPackage(context.packageName)
+                        putExtra(UsbPermissionRequests.EXTRA_REQUEST_ID, requestId)
+                    }
                     val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
                     try {
-                        usbManager.requestPermission(dev, PendingIntent.getBroadcast(context, 0, intent, flags))
+                        usbManager.requestPermission(dev, PendingIntent.getBroadcast(context, requestId, intent, flags))
                     } catch (e: Exception) {
-                        UsbPermissionRequests.finish(dev.deviceName)
+                        UsbPermissionRequests.cancel(dev.deviceName, requestId)
                         pendingPermissionDeviceName = null
+                        pendingPermissionRequestId = 0
                         listener?.onError("USB permission request failed: ${e.message}")
                     }
                 }
@@ -188,8 +202,9 @@ class GlassesConnection(private val context: Context) {
 
     fun disconnect() {
         activationGen.incrementAndGet()
-        UsbPermissionRequests.finish(pendingPermissionDeviceName)
+        UsbPermissionRequests.cancel(pendingPermissionDeviceName, pendingPermissionRequestId)
         pendingPermissionDeviceName = null
+        pendingPermissionRequestId = 0
         device = null
         connectedDeviceName = null
         isConnected = false
@@ -237,11 +252,11 @@ class GlassesConnection(private val context: Context) {
         if (!usbManager.hasPermission(dev)) throw IllegalStateException("sem permissão USB")
         if (AuraCameraPolicy.isAura(dev.vendorId, dev.productId)) {
             // The existing fixed One Pro USB configuration is NOT validated for Aura.
-            val exposed = hasVideoInterface(dev)
-            listener?.onLog("Aura USB 3318:043A: VideoStreaming exposed=$exposed; skipping One Pro HID writes")
+            val availability = auraUvcAvailability(dev)
+            listener?.onLog("Aura USB 3318:043A: $availability; skipping legacy HID writes")
             if (gen == activationGen.get()) {
-                if (exposed) listener?.onCameraEnabled()
-                else listener?.onError(context.getString(R.string.aura_direct_camera_unavailable))
+                if (availability == AuraCameraPolicy.UvcAvailability.BULK_CANDIDATE) listener?.onCameraEnabled()
+                else listener?.onError(context.getString(availability.failureResource()))
             }
             return
         }
