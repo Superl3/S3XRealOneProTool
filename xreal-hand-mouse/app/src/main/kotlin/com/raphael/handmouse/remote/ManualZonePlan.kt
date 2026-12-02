@@ -99,15 +99,15 @@ internal object ManualZonePlan {
              states: List<SlotState> = states(slots,tasks)): Plan? {
         if (tasks.distinctBy { it.id }.size != tasks.size || source !in tasks) return null
         val to = states.singleOrNull { it.slot.cell == key } ?: return null
-        val sourceSlots = states.filter { source in it.occupants }
-        if (sourceSlots.size>1 || to.occupants.size>1) return null
-        val from = sourceSlots.singleOrNull()
-        if ((from?.occupants?.size ?: 0) > 1) return null
+        if (to.occupants.size > 1) return null
         if (source in to.occupants) return Plan(emptyList(),"ALREADY_IN_ZONE")
         val target = to.slot.content
         val other = to.occupants.singleOrNull()
         if (other == null) return Plan(listOf(Move(source,target)),"MOVE")
         if (key == "LM" || key == "RM") return null
+        val sourceSlots = states.filter { source in it.occupants }
+        val from = sourceSlots.singleOrNull()
+        if (sourceSlots.size > 1 || (from?.occupants?.size ?: 0) > 1) return null
         if (states.count { other in it.occupants }!=1) return null
         val untouched = tasks.filter { it!=source && it!=other }
         val swap = from?.slot?.content?.takeUnless { FovZones.intersects(it, target) }

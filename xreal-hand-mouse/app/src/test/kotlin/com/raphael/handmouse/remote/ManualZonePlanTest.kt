@@ -58,6 +58,8 @@ class ManualZonePlanTest {
     @Test fun multipleOccupantsAreNotArbitrarilyMoved() {
         val a=task(1,work); val b=task(2,slots[0].content); val c=task(3,slots[0].content)
         assertNull(plan(listOf(a,b,c),a,"L1"))
+        assertEquals(listOf(ManualZonePlan.Move(b, slots[1].content)),
+            plan(listOf(a,b,c),b,"R1")?.moves)
     }
     @Test fun previousCaptionOverlapStillRecognized() {
         val a=task(1,slots[2].content.copy(top=440)); val b=task(2,slots[1].content)
