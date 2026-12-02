@@ -93,6 +93,7 @@ class CursorOverlay(private val hostContext: Context) {
     private var debugEnabled = false
     private var dimView: ScopedDimView? = null
     private var liftView: ScopedLiftView? = null
+    private var captionMaskView: ScopedCaptionMaskView? = null
     private var dimLevel = 0f
 
     @Volatile private var targetX = 0f
@@ -182,9 +183,11 @@ class CursorOverlay(private val hostContext: Context) {
         }
         val dim = ScopedDimView(winCtx).apply { alpha = dimLevel }
         val lift = ScopedLiftView(winCtx)
+        val captionMask = ScopedCaptionMaskView(winCtx)
         val root = FrameLayout(winCtx).apply {
             addView(dim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(lift, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(captionMask, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(debug, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(layered, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(marker, FrameLayout.LayoutParams(marker.sizePx, marker.sizePx, Gravity.TOP or Gravity.LEFT))
@@ -223,6 +226,7 @@ class CursorOverlay(private val hostContext: Context) {
             handDebugView = debug
             dimView = dim
             liftView = lift
+            captionMaskView = captionMask
             // Janela recriada DURANTE o mute (troca de display com o cursor mutado): a view
             // nova nasce respeitando o estado do usuário — invisível até o gesto de religar.
             faded = hiddenByUser
@@ -372,6 +376,10 @@ class CursorOverlay(private val hostContext: Context) {
     }
 
     /** Local mask only, below cursor/menu. Empty on detach, uncertain geometry or operation. */
+    internal fun setCaptionMask(regions: List<android.graphics.Rect>,alpha: Float) {
+        captionMaskView?.set(regions,alpha)
+    }
+
     internal fun setWindowReadability(regions: List<android.graphics.Rect>,lift: Float,bypassDim: Boolean) {
         dimView?.exclusions = if(bypassDim) regions else emptyList()
         liftView?.set(regions,lift)
@@ -515,6 +523,7 @@ class CursorOverlay(private val hostContext: Context) {
         handDebugView = null
         dimView = null
         liftView = null
+        captionMaskView = null
         faded = false
     }
 }

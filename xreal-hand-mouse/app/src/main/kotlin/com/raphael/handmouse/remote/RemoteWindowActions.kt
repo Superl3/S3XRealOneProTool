@@ -64,6 +64,29 @@ class RemoteWindowActions(
         return result
     }
 
+    /** Non-task windows block masking. Skip only a uniquely matched app, known desktop,
+     * our own overlay, or a SystemUI window with the exact confirmed caption frame. */
+    internal fun captionMaskBlockers(displayId: Int,tasks: List<DexTasks.Task>,layers: Map<Int,Int>,
+                                      frames: List<SystemCursorQuery.Frame>): List<DexTasks.Bounds>? = try {
+        val list=windows(displayId)
+        if(list.isEmpty() || layers.size!=tasks.size) null else list.mapNotNull { w ->
+            val r=boundsOf(w)
+            val b=DexTasks.Bounds(r.left,r.top,r.right,r.bottom)
+            if(b.width<=0 || b.height<=0) return@mapNotNull null
+            val pkg=w.root?.packageName?.toString()
+            if(w.type==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && pkg==service.packageName)
+                return@mapNotNull null
+            if(w.type==AccessibilityWindowInfo.TYPE_APPLICATION && pkg!=null && DexTasks.isLauncher(pkg))
+                return@mapNotNull null
+            if(w.type==AccessibilityWindowInfo.TYPE_APPLICATION && tasks.count {
+                it.component.substringBefore('/')==pkg && layers[it.id]==w.layer
+            }==1) return@mapNotNull null
+            if(pkg=="com.android.systemui" && frames.count { CaptionMaskPolicy.bounds(it)==b }==1)
+                return@mapNotNull null
+            b
+        }
+    } catch(e: Exception) { Log.w(TAG,"Caption blocker evidence unavailable",e); null }
+
     internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? = try {
         if (x == null || y == null) null else {
             val list = windows(display.displayId)

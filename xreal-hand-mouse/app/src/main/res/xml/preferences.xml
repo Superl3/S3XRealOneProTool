@@ -292,6 +292,13 @@
             android:entryValues="@array/window_readability_values"
             app:useSimpleSummaryProvider="true" />
         <ListPreference
+            android:key="dim_exposed_caption"
+            android:title="노출된 DeX 제목 표시줄 가리기 (실험)"
+            android:defaultValue="off"
+            android:entries="@array/caption_mask_entries"
+            android:entryValues="@array/caption_mask_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
             android:key="dim_window_scope"
             android:title="가독성 적용 대상"
             android:defaultValue="all"

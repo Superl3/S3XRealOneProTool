@@ -182,6 +182,10 @@ class RemoteDexController(
     private val fovSession = FovZoneSession()
     private var fovDisplay: DisplaySelection? = null
     private var fovGeometry: Pair<DexTasks.Bounds,Int>? = null
+    private val captionMask = CaptionMaskController(service,cursor,
+        selection={ readabilityContext()?.first },busy={ windowOperationInProgress },
+        bridge=::shellBridge,getLayers=windows::fovLayers,getBlockers=windows::captionMaskBlockers)
+    internal fun refreshCaptionMask() = captionMask.refresh()
 
     /** Acts for the waiting window button without the shell's reading; dropped with the shell. */
     private var windowActionTimeout: Runnable? = null
@@ -246,9 +250,11 @@ class RemoteDexController(
             updateSystemMouse()
         }
         updateAirMouse()
+        captionMask.refresh()
     }
 
     fun destroy() {
+        captionMask.stop()
         if (dragging) endDrag()
         stopSystemMouse()
         panel.destroy()
@@ -264,6 +270,7 @@ class RemoteDexController(
      * window action waiting on it are forgotten, so the next ones start afresh on a new bridge.
      */
     private fun dropShell() {
+        captionMask.stop()
         shell?.destroy()
         // A destroyed bridge says nothing more: its raw frames end here, so the window feeds the touchpad.
         if (rawTouchBridge != null && rawTouchBridge === shell) {
@@ -946,6 +953,7 @@ class RemoteDexController(
         FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,taskCount=null,
             message=if (restore) "원래 창 위치 확인 중…" else "실제 창 수와 최소 크기 검사 중…") }
         cursor.setWindowReadability(emptyList(),0f,false)
+        captionMask.clear()
         windowMutationBusy = true
         val epoch = ++windowMutationEpoch
         fun live() = windowMutationBusy && windowMutationEpoch == epoch &&
@@ -1000,6 +1008,7 @@ class RemoteDexController(
             return
         }
         cursor.setWindowReadability(emptyList(),0f,false)
+        captionMask.clear()
         windowMutationBusy = true
         val epoch = ++windowMutationEpoch
         fun live() = windowMutationBusy && windowMutationEpoch == epoch && selectionProvider() == selection

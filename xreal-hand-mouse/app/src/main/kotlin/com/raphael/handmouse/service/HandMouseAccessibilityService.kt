@@ -158,6 +158,8 @@ class HandMouseAccessibilityService : AccessibilityService() {
         // Whoever changed them (settings screen, notification, Remote panel, a tile), the two
         // toggle tiles show the new state.
         if (key == KEY_DIM_AUTO) DimTileService.refresh(this)
+        if (key == com.raphael.handmouse.remote.CaptionMaskPolicy.KEY && ::remoteController.isInitialized)
+            remoteController.refreshCaptionMask()
         if (key == com.raphael.handmouse.fx.WindowReadabilityPolicy.PRESET_KEY ||
             key == com.raphael.handmouse.fx.WindowReadabilityPolicy.SCOPE_KEY) {
             windowReadability?.refresh()
@@ -462,7 +464,10 @@ class HandMouseAccessibilityService : AccessibilityService() {
         val selection = bounds?.let { DisplaySelection(display.displayId, it.width(), it.height()) }
         if (selection != null && !hasDisplaySelectionChanged(lastSelection, selection)) {
             // The physical output and work area may change without changing its ID.
-            if (com.raphael.handmouse.fx.FxPrefs.auraConnected(this)) windowReadability?.refresh()
+            if (com.raphael.handmouse.fx.FxPrefs.auraConnected(this)) {
+                windowReadability?.refresh()
+                if (::remoteController.isInitialized) remoteController.refreshCaptionMask()
+            }
             return
         }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="caption_mask_entries">
+        <item>끔 — 제목 표시줄 표시</item>
+        <item>어둡게 — 검정 80%</item>
+        <item>검정 — 제목 표시줄만 가림</item>
+    </string-array>
+    <string-array name="caption_mask_values">
+        <item>off</item><item>soft</item><item>black</item>
+    </string-array>
+</resources>
