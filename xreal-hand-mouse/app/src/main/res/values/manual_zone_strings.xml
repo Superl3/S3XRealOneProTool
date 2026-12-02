@@ -9,6 +9,7 @@
     <string name="zone_overlap_label">Title bar overlap</string>
     <string name="zone_overlap_pixels">Title bar overlap · %1$d px</string>
     <string name="zone_clip_top_short">Also hide top row title bars</string>
+    <string name="zone_clip_top_limited">DeX limited movement past the top edge. The top row was placed inside the screen.</string>
     <string name="zone_preview_description">Layout map. Drag the sides to change center width. Tap the top and bottom to toggle those slots, or drag their handles to resize them.</string>
     <string name="zone_cancel_description">Cancel Zone selection</string>
     <string name="zone_loading">Finding the top DeX app…</string>

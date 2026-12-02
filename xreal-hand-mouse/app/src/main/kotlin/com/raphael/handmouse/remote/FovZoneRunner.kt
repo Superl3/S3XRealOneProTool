@@ -93,7 +93,12 @@ internal class FovZoneRunner(
             log("Preflight requested=${tasks.size} capacity=${layout.capacity} minimum=$minimum")
             if (layout.slots.isEmpty()) { finish(layout.failure()); return@read }
             val stack = layers(tasks)
-            if (stack.size != tasks.size) { finish("AMBIGUOUS_WINDOW_LIST"); return@read }
+            // Layer order is needed for choosing which tasks to skip. Verify the resulting
+            // overlap order separately after resizing the tasks with known IDs.
+            if (tasks.size > layout.slots.size && stack.size != tasks.size) {
+                finish("AMBIGUOUS_WINDOW_LIST")
+                return@read
+            }
             session.retainTasks(tasks)
             val selected = tasks.sortedByDescending { stack[it.id] }.take(layout.slots.size)
             selectedCount = selected.size
@@ -140,16 +145,20 @@ internal class FovZoneRunner(
             if (current.bounds == p.bounds) { resizeNext(plan,index+1); return@read }
             session.remember(current)
             changed += current.id // also retain for an unconfirmed mutation
-            call(DexTasks.resizeCommand(current.id,p.bounds)) { code, _ ->
-                if (code != 0) { finish("RESIZE_REJECTED task=${current.id} · 복원 필요"); return@call }
+            call(DexTasks.resizeCommand(current.id,p.bounds)) { code, output ->
+                if (code != 0) {
+                    if (p.topClip > 0 && output.contains("bad top arg: ${p.bounds.top}")) {
+                        log("TOP_CLIP_REJECTED task=${current.id} requested=${p.bounds}")
+                        useUnclippedSlot(plan, index)
+                    } else finish("RESIZE_REJECTED task=${current.id} · 복원 필요")
+                    return@call
+                }
                 later(300) {
                     read { report ->
                         val actual = same(report,current)
                         if (p.topClip > 0 && actual?.bounds == p.slot.content) {
-                            plan[index] = p.copy(bounds=p.slot.content,topClip=0)
-                            topClipClamped = true
                             log("TOP_CLIP_CLAMPED task=${p.task.id} actual=${actual?.bounds}")
-                            resizeNext(plan,index+1)
+                            useUnclippedSlot(plan, index)
                         } else if (actual?.bounds != p.bounds) {
                             log("RESIZE_MISMATCH task=${current.id} requested=${p.bounds} actual=${actual?.bounds}")
                             // Android min-size clamping can intrude into reserved FOV. Roll back this
@@ -171,6 +180,13 @@ internal class FovZoneRunner(
             }
         }
     }
+    private fun useUnclippedSlot(plan: MutableList<FovZones.Placement>, index: Int) {
+        val placement = plan[index]
+        plan[index] = placement.copy(bounds = placement.slot.content, topClip = 0)
+        topClipClamped = true
+        resizeNext(plan, index)
+    }
+
     private fun focusNext(plan: List<FovZones.Placement>, order: List<FovZones.Placement>, index: Int) {
         if (!valid()) { finish("CANCELLED"); return }
         if (index == order.size) { verifyFinal(plan); return }
@@ -195,13 +211,13 @@ internal class FovZoneRunner(
             val measuredLayers = layers(actual)
             log("FINAL layers=$measuredLayers")
             val ok = FovZones.orderVerified(plan,measuredLayers)
-            finish(when {
+            val status = when {
                 focusUnavailable -> "BOUNDS_VERIFIED · Z_ORDER_UNAVAILABLE"
                 !ok -> "BOUNDS_VERIFIED · Z_ORDER_UNVERIFIED"
-                topClipClamped -> "BOUNDS_VERIFIED · TOP_CLIP_CLAMPED · 노출 캡션 확인"
                 captionMissing -> "BOUNDS_VERIFIED · 일부 상단바 미확인"
                 else -> "BOUNDS_VERIFIED · 시야/상단바 육안 확인"
-            })
+            }
+            finish(if (topClipClamped) "$status · TOP_CLIP_CLAMPED" else status)
         }
     }
     private fun restoreOne(task: DexTasks.Task, target: DexTasks.Bounds, callback: (Boolean)->Unit) {

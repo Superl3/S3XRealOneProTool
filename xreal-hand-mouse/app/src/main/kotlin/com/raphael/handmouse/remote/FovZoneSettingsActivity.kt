@@ -60,7 +60,9 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     }
     private val stateListener: (FovZoneUiState.State) -> Unit = { state ->
         if (::status.isInitialized) {
-            status.text = state.message
+            status.text = if ("TOP_CLIP_CLAMPED" in state.message)
+                getString(R.string.zone_clip_top_limited)
+            else state.message
             tuneListener(DexTuneUiState.value)
         }
     }

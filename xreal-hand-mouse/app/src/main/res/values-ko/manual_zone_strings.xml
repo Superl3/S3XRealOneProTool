@@ -9,6 +9,7 @@
     <string name="zone_overlap_label">상단바 겹침</string>
     <string name="zone_overlap_pixels">상단바 겹침 · %1$d px</string>
     <string name="zone_clip_top_short">맨 윗줄 상단바도 가리기</string>
+    <string name="zone_clip_top_limited">DeX가 화면 위쪽 이동을 제한해 맨 윗줄을 화면 안에 배치했습니다.</string>
     <string name="zone_preview_description">배치 지도. 좌우 손잡이는 중앙 너비, 상하 손잡이는 중앙 위아래 창 높이. 위아래를 누르면 해당 칸을 켜거나 끕니다.</string>
     <string name="zone_cancel_description">Zone 선택 취소</string>
     <string name="zone_loading">최상위 DeX 앱 확인 중…</string>
