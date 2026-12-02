@@ -17,7 +17,6 @@ import com.raphael.handmouse.input.WindowController
 import com.raphael.handmouse.overlay.CursorOverlay
 import com.raphael.handmouse.overlay.DisplaySelection
 import com.raphael.handmouse.tracking.DisplayBounds
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -420,12 +419,7 @@ class RemoteDexController(
         return Pair(point.x - x0, point.y - y0)
     }
 
-    /**
-     * Overlay cursor: places it at the display centre. System cursor: with a tracked position,
-     * moves toward the centre and corrects from the observed position (see [recenterStep]);
-     * without one, pushes the cursor into the top-left corner and then moves it by half the
-     * display. A held drag follows either way.
-     */
+    /** Recenter the system cursor using measured positions so pointer acceleration is accounted for. */
     override fun recenter() {
         if (zonePicker != null) return
         val s = selectionProvider()
@@ -440,10 +434,12 @@ class RemoteDexController(
         }
         onPointerInput(dragging)
         val generation = ++recenterGeneration
+        val correction = SystemCursorRecenter(s.width, s.height)
+        encoder.reset()
         val start = systemCursor.position(s.displayId, SYSTEM_CURSOR_MAX_AGE_MS)
         if (start != null) {
             logAction("recenter system from tracked $start display=${s.displayId}")
-            recenterStep(s, generation, start, 1)
+            recenterSystem(s, generation, correction, start, 1)
             return
         }
         querySystemCursor(s.displayId) { snapshot ->
@@ -451,69 +447,45 @@ class RemoteDexController(
             val position = snapshot?.cursor
             if (position != null) {
                 logAction("recenter system from dumpsys $position display=${s.displayId}")
-                recenterQueried(s, generation, position, 1)
+                recenterSystem(s, generation, correction, position, 1)
             } else {
-                recenterByCorner(s, generation)
+                val sent = sendMouse(encoder.move(-RECENTER_PUSH_PX, -RECENTER_PUSH_PX), MouseSource.OTHER)
+                logAction("recenter system corner push sent=$sent display=${s.displayId}")
+                if (sent) readRecenterPosition(s, generation) { corner ->
+                    recenterSystem(s, generation, correction, corner, 1)
+                }
             }
         }
     }
 
-    /** Recenter without a known position: push into the top-left corner, then move by half the display. */
-    private fun recenterByCorner(s: DisplaySelection, generation: Int) {
-        // The cursor stops at the display edges, so this lands in the corner from anywhere.
-        encoder.reset()
-        val sent = sendMouse(encoder.move(-RECENTER_PUSH_PX, -RECENTER_PUSH_PX), MouseSource.OTHER)
-        logAction("recenter system corner push sent=$sent display=${s.displayId}")
-        // Sent after a pause, so pointer acceleration sees a fresh single move rather than a fast swipe.
-        mainHandler.postDelayed({
-            if (generation != recenterGeneration || !useSystemCursor()) return@postDelayed
-            onPointerInput(dragging)
-            encoder.reset()
-            sendMouse(encoder.move(s.width / 2f, s.height / 2f), MouseSource.OTHER)
-        }, RECENTER_SETTLE_MS)
-    }
-
-    /**
-     * Move number [move] of a closed-loop recenter, from the tracked [position] toward the centre of
-     * [s]. Ends within [RECENTER_TOLERANCE_PX], after [RECENTER_MAX_MOVES] moves, or when no
-     * position newer than the last move arrives within [RECENTER_SETTLE_MS].
-     */
-    private fun recenterStep(s: DisplaySelection, generation: Int, position: Pair<Float, Float>, move: Int) {
-        val ex = s.width / 2f - position.first
-        val ey = s.height / 2f - position.second
-        if (hypot(ex, ey) <= RECENTER_TOLERANCE_PX) return
-        sendMouse(encoder.move(ex, ey), MouseSource.OTHER)
-        if (move >= RECENTER_MAX_MOVES) return
-        val sentAt = SystemClock.uptimeMillis()
-        mainHandler.postDelayed({
-            if (generation != recenterGeneration || !useSystemCursor()) return@postDelayed
-            // Only a position recorded after this move tells where it went.
-            val next = systemCursor.position(s.displayId, SystemClock.uptimeMillis() - sentAt)
-                ?: return@postDelayed
-            recenterStep(s, generation, next, move + 1)
-        }, RECENTER_SETTLE_MS)
-    }
-
-    /**
-     * Like [recenterStep], but each next position is read through the shell ([SystemCursorQuery]):
-     * pointer acceleration makes one relative move land short or long, so it corrects from where
-     * the cursor really went, up to [RECENTER_MAX_MOVES] moves. The reading waits
-     * [RECENTER_QUERY_SETTLE_MS] after the move, and [querySystemCursor] only answers with a dump
-     * started after the call, so it is never the position from before the move.
-     */
-    private fun recenterQueried(s: DisplaySelection, generation: Int, position: Pair<Float, Float>, move: Int) {
-        val ex = s.width / 2f - position.first
-        val ey = s.height / 2f - position.second
-        if (hypot(ex, ey) <= RECENTER_TOLERANCE_PX) return
+    private fun recenterSystem(
+        s: DisplaySelection,
+        generation: Int,
+        correction: SystemCursorRecenter,
+        position: Pair<Float, Float>,
+        move: Int,
+    ) {
+        val delta = correction.next(position.first, position.second)
+        if (delta == null || move > RECENTER_MAX_MOVES) {
+            logAction("recenter system readback $position moves=${move - 1} display=${s.displayId}")
+            return
+        }
         onPointerInput(dragging)
-        sendMouse(encoder.move(ex, ey), MouseSource.OTHER)
-        if (move >= RECENTER_MAX_MOVES) return
+        if (sendMouse(encoder.move(delta.first, delta.second), MouseSource.OTHER)) {
+            readRecenterPosition(s, generation) { next ->
+                recenterSystem(s, generation, correction, next, move + 1)
+            }
+        }
+    }
+
+    private fun readRecenterPosition(s: DisplaySelection, generation: Int, read: (Pair<Float, Float>) -> Unit) {
+        // Read after the system cursor has consumed the virtual mouse report.
         mainHandler.postDelayed({
             if (generation != recenterGeneration || !useSystemCursor()) return@postDelayed
             querySystemCursor(s.displayId) { snapshot ->
                 val next = snapshot?.cursor
                 if (next == null || generation != recenterGeneration || !useSystemCursor()) return@querySystemCursor
-                recenterQueried(s, generation, next, move + 1)
+                read(next)
             }
         }, RECENTER_QUERY_SETTLE_MS)
     }
@@ -1962,17 +1934,11 @@ class RemoteDexController(
         /** A tracked system cursor position older than this is not used. */
         const val SYSTEM_CURSOR_MAX_AGE_MS = 60_000L
 
-        /** Recenter: pause after a move before reading where it went (and after the corner push). */
-        const val RECENTER_SETTLE_MS = 60L
-
         /** Wait after a recenter move before the shell reads where it went (dumpsys lags the move). */
         const val RECENTER_QUERY_SETTLE_MS = 120L
 
         /** Recenter: most moves of the closed loop. */
-        const val RECENTER_MAX_MOVES = 3
-
-        /** Recenter: close enough to the centre. */
-        const val RECENTER_TOLERANCE_PX = 8f
+        const val RECENTER_MAX_MOVES = 8
 
         /** Recenter without a position: two full reports per axis, beyond any display. */
         const val RECENTER_PUSH_PX = 2f * SystemMouseEncoder.MAX_REL
