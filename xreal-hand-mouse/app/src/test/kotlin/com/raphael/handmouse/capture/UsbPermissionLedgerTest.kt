@@ -14,6 +14,15 @@ class UsbPermissionLedgerTest {
         assertTrue(ledger.complete("a", first, "a", first))
         assertNotNull(ledger.begin("a"))
     }
+    @Test fun expiredCallbackIsIgnoredBeforeReplacementRequest() {
+        val expired = ledger.begin("a")!!
+        now = 20_000
+        assertFalse(ledger.active("a", expired))
+        assertFalse(ledger.complete("a", expired, "a", expired))
+        val replacement = ledger.begin("a")!!
+        assertTrue(ledger.complete("a", replacement, "a", replacement))
+    }
+
     @Test fun staleCallbackCannotConsumeNewDialogWithSameName() {
         val first = ledger.begin("a")!!
         now = 20_001

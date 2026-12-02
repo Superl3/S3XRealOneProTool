@@ -30,6 +30,7 @@ internal class UsbPermissionLedger(private val now: () -> Long, private val stal
 
     @Synchronized fun complete(expectedName: String?, expectedId: Int, callbackName: String?, callbackId: Int): Boolean {
         if (expectedName == null || expectedName != callbackName || expectedId != callbackId) return false
+        if (!active(expectedName, expectedId)) return false
         return cancel(expectedName, expectedId)
     }
 
