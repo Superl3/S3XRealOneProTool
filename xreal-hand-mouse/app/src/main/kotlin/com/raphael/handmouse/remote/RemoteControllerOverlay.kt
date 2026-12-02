@@ -105,6 +105,7 @@ class RemoteControllerOverlay(
      * scroll buttons) is shown in the panel.
      */
     private var settingsOpen = false
+    private var settingsWindow: FrameLayout? = null
 
     // A vertical scroll must not activate the setting under the finger on ACTION_DOWN.
     private var buildingSettingsControls = false
@@ -148,6 +149,7 @@ class RemoteControllerOverlay(
                 }
             } else {
                 if (root != null) {
+                    removeSettingsWindow()
                     resetPad()
                     root?.let { runCatching { wm.removeView(it) } }
                     root = null
@@ -353,11 +355,13 @@ class RemoteControllerOverlay(
         onScreenChange = { on ->
             // Screen off: nobody can hold the cursor through the panel, so the air mouse stops.
             if (!on) {
+                settingsOpen = false
+                removeSettingsWindow()
                 rawWindowAuthorized = false
                 rawWindowDownPoint = null
                 latestRawFrame = null
             }
-            if (root != null) actions.setPanelExpanded(expanded && on)
+            if (root != null) actions.setPanelExpanded(expanded && on && !settingsOpen)
             suggestion.onExpanded(expanded && on && root != null, SystemClock.uptimeMillis())
             suggestionChanged()
         },
@@ -490,6 +494,8 @@ class RemoteControllerOverlay(
     }
 
     private fun removePanel() {
+        settingsOpen = false
+        removeSettingsWindow()
         actions.cancelZonePicker()
         clearZonePickerUi()
         resetPad()
@@ -590,6 +596,7 @@ class RemoteControllerOverlay(
      */
     private fun render(open: Boolean) {
         if (!Settings.canDrawOverlays(service)) return
+        if (!open) settingsOpen = false
         if (!open && zoneMode) {
             actions.cancelZonePicker()
             clearZonePickerUi()
@@ -670,7 +677,8 @@ class RemoteControllerOverlay(
         }
         // The air mouse turns its axes exactly when the panel visibly turns, never mid-touch.
         actions.onDeviceOrientation(hold)
-        val usable = open && root != null && orientationTracker.screenOn
+        if (settingsOpen && root != null) renderSettingsWindow() else removeSettingsWindow()
+        val usable = open && root != null && orientationTracker.screenOn && !settingsOpen
         actions.setPanelExpanded(usable)
         suggestion.onAirMouse(prefs.airMouse, now)
         suggestion.onExpanded(usable, now)
@@ -1009,7 +1017,7 @@ class RemoteControllerOverlay(
     }
 
     /**
-     * Portrait: a bounded settings sheet above the touchpad and its three-button side rail.
+     * Portrait: a bounded touchpad and its side rail.
      * [PORTRAIT_WIDTH_DP] wide; with the touchpad enlarged it takes the remaining screen height.
      */
     private fun portraitPanel(): View {
@@ -1026,13 +1034,8 @@ class RemoteControllerOverlay(
         val usableHeight = maxOf(bounds.width() - insets.left - insets.right,
             bounds.height() - insets.top - insets.bottom)
         val heights = RemotePanelLayout.portrait(
-            (usableHeight / context.resources.displayMetrics.density).toInt(), settingsOpen,
+            (usableHeight / context.resources.displayMetrics.density).toInt(), false,
         )
-        if (!zoneMode && settingsOpen && heights.settings > 0) {
-            panel.addView(settingsSheet(), LinearLayout.LayoutParams(width, dp(heights.settings)).apply {
-                bottomMargin = dp(8)
-            })
-        }
         val padHeight = if (padMaximized) 0 else dp(heights.pad)
         val usableDp = (room / context.resources.displayMetrics.density).toInt()
         val railDp = RemotePanelLayout.railWidthDp(minOf(PORTRAIT_WIDTH_DP, usableDp))
@@ -1040,7 +1043,6 @@ class RemoteControllerOverlay(
         return panel
     }
 
-    /** In landscape the settings sheet is outside the hand rail, never between rail and pad. */
     private fun landscapePanel(): View {
         val panel = panelContainer(LinearLayout.HORIZONTAL)
         val metrics = wm.currentWindowMetrics
@@ -1054,14 +1056,7 @@ class RemoteControllerOverlay(
         )
         val widths = landscapeWidthsDp()
         val width = if (padMaximized) 0 else dp(widths.pad + widths.rail + RemotePanelLayout.RAIL_GAP_DP)
-        val settings = if (!zoneMode && settingsOpen) settingsSheet() else null
-        if (settings != null && !prefs.oneHandLeft) {
-            panel.addView(settings, LinearLayout.LayoutParams(dp(widths.settings), height).apply { rightMargin = dp(8) })
-        }
         panel.addView(padWithSideActions(widths.rail), LinearLayout.LayoutParams(width, height, if (padMaximized) 1f else 0f))
-        if (settings != null && prefs.oneHandLeft) {
-            panel.addView(settings, LinearLayout.LayoutParams(dp(widths.settings), height).apply { leftMargin = dp(8) })
-        }
         return panel
     }
 
@@ -1118,7 +1113,7 @@ class RemoteControllerOverlay(
             metrics.bounds.width() - insets.left - insets.right
         }
         val usableDp = (usablePx / context.resources.displayMetrics.density).toInt()
-        return RemotePanelLayout.landscape(usableDp, settingsOpen)
+        return RemotePanelLayout.landscape(usableDp, false)
     }
 
     private fun panelContainer(orientation: Int) = LinearLayout(context).apply {
@@ -1250,6 +1245,52 @@ class RemoteControllerOverlay(
                 requestRender()
             }
         }
+
+    private fun removeSettingsWindow() {
+        val window = settingsWindow ?: return
+        settingsWindow = null
+        runCatching { wm.removeView(window) }
+    }
+
+    private fun renderSettingsWindow() {
+        val metrics = wm.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+        )
+        val width = (metrics.bounds.width() - insets.left - insets.right - dp(28)).coerceAtLeast(1)
+        val height = (metrics.bounds.height() - insets.top - insets.bottom - dp(28)).coerceAtLeast(1)
+        val window = settingsWindow ?: FrameLayout(context).apply {
+            setBackgroundColor(Color.argb(80, 0, 0, 0))
+            setOnClickListener {
+                settingsOpen = false
+                requestRender()
+            }
+        }
+        val previousScroll = (window.getChildAt(0) as? android.widget.ScrollView)?.scrollY ?: 0
+        val sheet = settingsSheet().apply {
+            background = rounded(Color.rgb(26, 30, 36), 18f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            isClickable = true
+        }
+        window.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+        window.removeAllViews()
+        window.addView(sheet, FrameLayout.LayoutParams(minOf(dp(360), width), minOf(dp(480), height), Gravity.CENTER))
+        sheet.post { sheet.scrollTo(0, previousScroll) }
+        if (settingsWindow == null) {
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply { setTitle("Eye Tools Remote Settings") }
+            runCatching { wm.addView(window, params) }
+                .onSuccess { settingsWindow = window }
+                .onFailure {
+                    settingsOpen = false
+                    android.util.Log.w(logTag, "Could not open floating remote settings", it)
+                }
+        }
+    }
 
     /** Collapses the panel to the floating button. */
     private fun collapseButton(): View =
@@ -1676,7 +1717,7 @@ class RemoteControllerOverlay(
     }
 
     /** All settings remain reachable by scrolling; rows keep 48 dp touch targets. */
-    private fun settingsSheet(): View {
+    private fun settingsSheet(): android.widget.ScrollView {
         val rows = try {
             buildingSettingsControls = true
             settingsRows(48)
@@ -1723,9 +1764,15 @@ class RemoteControllerOverlay(
             ) { actions.setAirSensitivity(it) } to SLIDER_ROW_DP,
             headToggle() to rowDp,
             buttonRow(dimToggle(), handGestureToggle()) to rowDp,
-            buttonRow(railButton(R.drawable.ic_remote_recenter,context.getString(R.string.remote_action_fov),
-                context.getString(R.string.remote_fov_description),
-                { actions.openFovZoneSettings() }),closeWindowButton()) to rowDp,
+            buttonRow(
+                momentary(context.getString(R.string.remote_action_zones), context.getString(R.string.remote_action_zones)) {
+                    actions.openFovZoneSettings()
+                },
+                momentary(context.getString(R.string.remote_action_display_settings), context.getString(R.string.remote_action_display_settings)) {
+                    actions.openFovZoneSettings(showTuning = true)
+                },
+            ) to rowDp,
+            closeWindowButton() to rowDp,
             rotateNowButton() to rowDp,
             buttonRow(
                 momentary(if (system) "↑ 스크롤" else "↑ 스와이프", if (system) "커서 위치에서 위로 스크롤 (휠 5칸)" else "커서 아래 창 위로 스와이프", textSize = 12f) {

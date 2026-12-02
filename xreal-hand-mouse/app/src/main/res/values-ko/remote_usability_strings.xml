@@ -5,6 +5,8 @@
     <string name="remote_action_window">창 크기</string>
     <string name="remote_action_close">닫기</string>
     <string name="remote_action_fov">FOV / DPI</string>
+    <string name="remote_action_zones">Zone 배치</string>
+    <string name="remote_action_display_settings">해상도 / DPI</string>
     <string name="remote_air_on_description">공중 마우스 켜짐 · 탭 끄기 · 길게 눌렀다 떼기: 커서 리센터</string>
     <string name="remote_air_off_description">공중 마우스 꺼짐 · 탭 켜기 · 길게 눌렀다 떼기: 커서 리센터</string>
     <string name="remote_back_description">탭: DeX 뒤로 · 길게 눌렀다 떼기: DeX 홈</string>
@@ -17,11 +19,10 @@
     <string name="remote_action_failed">%1$s 실행 실패 · 연결 상태를 확인한 뒤 다시 시도하세요.</string>
     <string name="remote_rail_hold_hint">길게 눌렀다 떼기: 뒤로 = 홈 · 창 크기 = Zone</string>
     <string name="remote_air_hold_hint">에어를 길게 눌렀다 떼기 = 리센터</string>
-    <string name="remote_pad_menu_hint">⋯ → ⚙: FOV / DPI · 창 닫기</string>
+    <string name="remote_pad_menu_hint">⋯ → ⚙: Zone 배치 · 해상도 / DPI</string>
     <string name="fov_title">DeX FOV Zones</string>
     <string name="fov_remote_guide">에어: 탭 켜기/끄기 · 길게 떼면 리센터\n뒤로: 탭 뒤로 · 길게 떼면 홈\n창 크기: 탭 전체 크기/복원 · 길게 떼면 Zone 선택\nZone: 최상위 앱 창의 위치를 지정\n⋯ → ⚙: FOV / DPI, 창 닫기(길게 떼기)\n모서리 화살표: 휴대폰 터치패드 크기</string>
     <string name="fov_layout_guide">가운데 시야를 비운 고정 Zone 배치를 저장합니다. 리모컨에서 창 하나씩 원하는 위치로 이동하세요. 열린 앱 개수가 바뀌어도 영역은 유지됩니다. 최소 창 크기에 따라 사용 가능한 영역 수가 줄 수 있습니다.</string>
-    <string name="fov_jump_tuning">해상도 / DPI로 이동</string>
     <string name="fov_mode_label">중앙을 비울 배치 방식</string>
     <string name="fov_number_range">%1$d~%2$d 입력</string>
     <string name="fov_center_width">중앙 너비 (%)</string>

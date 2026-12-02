@@ -915,12 +915,13 @@ class RemoteDexController(
 
     override fun toggleMaximize() = mutateWindow(close = false, restoreOnly = false)
 
-    override fun openFovZoneSettings(showHelp: Boolean): Boolean {
+    override fun openFovZoneSettings(showHelp: Boolean, showTuning: Boolean): Boolean {
         refreshFovContext()
         return runCatching {
             val intent = Intent(service, FovZoneSettingsActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_HELP, showHelp)
+                .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_TUNING, showTuning)
             val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
             service.startActivity(intent, options)
             true

@@ -21,6 +21,7 @@ import com.raphael.handmouse.service.HandMouseAccessibilityService
 class FovZoneSettingsActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_SHOW_HELP = "show_zone_help"
+        const val EXTRA_SHOW_TUNING = "show_display_tuning"
     }
 
     private var helpDialog: AlertDialog? = null
@@ -38,6 +39,8 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private lateinit var restoreButton: Button
     private lateinit var saveButton: Button
     private lateinit var scroll: ScrollView
+    private lateinit var zoneSection: LinearLayout
+    private lateinit var tuningSection: LinearLayout
     private val configControls = mutableListOf<View>()
     private var lastCount: Int? = null
     private lateinit var tuneChoice: Spinner
@@ -79,16 +82,22 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
+        zoneSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tuningSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(zoneSection)
+        body.addView(tuningSection)
         fun text(id: Int, size: Float = 14f) = TextView(this).apply { setText(id); textSize = size }
-        body.addView(text(R.string.fov_title, 23f))
-        body.addView(text(R.string.fov_remote_guide))
-        body.addView(text(R.string.fov_layout_guide))
-        body.addView(Button(this).apply {
+        zoneSection.addView(text(R.string.fov_title, 23f))
+        zoneSection.addView(text(R.string.fov_remote_guide))
+        zoneSection.addView(text(R.string.fov_layout_guide))
+        zoneSection.addView(Button(this).apply {
             setText(R.string.zone_help_title)
             setOnClickListener { showZoneHelp() }
         })
-        val jumpToTuning = Button(this).apply { setText(R.string.fov_jump_tuning) }
-        body.addView(jumpToTuning)
+        zoneSection.addView(Button(this).apply {
+            setText(R.string.remote_action_display_settings)
+            setOnClickListener { showSection(tuning = true, refresh = true) }
+        })
         mode = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
                 resources.getStringArray(R.array.fov_mode_labels))
@@ -97,7 +106,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             minimumHeight = dp(48)
         }
         configControls += mode
-        body.addView(mode)
+        zoneSection.addView(mode)
         fun number(labelId: Int, min: Int, max: Int, value: Int, key: String): EditText {
             val field = EditText(this).apply {
                 id = View.generateViewId()
@@ -107,7 +116,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 setSelectAllOnFocus(true)
                 minimumHeight = dp(48)
             }
-            body.addView(text(labelId).apply { labelFor = field.id })
+            zoneSection.addView(text(labelId).apply { labelFor = field.id })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val bar = SeekBar(this).apply {
                 this.max = max - min
@@ -147,7 +156,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             configControls += bar
             row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(field, LinearLayout.LayoutParams(dp(84), -2))
-            body.addView(row)
+            zoneSection.addView(row)
             return field
         }
         width = number(R.string.fov_center_width, 20, 65, v.centerWidth, "width")
@@ -159,7 +168,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             minimumHeight = dp(48)
             setOnCheckedChangeListener { _, _ -> refreshPreview() }
         }
-        body.addView(manual)
+        zoneSection.addView(manual)
         configControls += manual
         clipTop = CheckBox(this).apply {
             setText(R.string.fov_clip_top)
@@ -167,10 +176,10 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             minimumHeight = dp(48)
             setOnCheckedChangeListener { _, _ -> refreshPreview() }
         }
-        body.addView(clipTop)
+        zoneSection.addView(clipTop)
         configControls += clipTop
-        body.addView(text(R.string.fov_clip_guide))
-        body.addView(text(R.string.fov_preview_count))
+        zoneSection.addView(text(R.string.fov_clip_guide))
+        zoneSection.addView(text(R.string.fov_preview_count))
         previewCount = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
                 (1..8).map { getString(R.string.fov_window_count, it) })
@@ -180,7 +189,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             minimumHeight = dp(48)
         }
         lastCount = savedInstanceState?.getInt("lastCount", -1)?.takeIf { it >= 0 }
-        body.addView(previewCount)
+        zoneSection.addView(previewCount)
         configControls += previewCount
         preview = object : View(this) {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -214,11 +223,11 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 canvas.restore()
             }
         }
-        body.addView(preview, LinearLayout.LayoutParams(-1, dp(190)))
+        zoneSection.addView(preview, LinearLayout.LayoutParams(-1, dp(190)))
         estimate = TextView(this)
-        body.addView(estimate)
+        zoneSection.addView(estimate)
         status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        body.addView(status)
+        zoneSection.addView(status)
         val selectionListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { refreshPreview() }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -235,7 +244,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 status.setText(R.string.zone_saved)
             }
         }
-        body.addView(applyButton)
+        zoneSection.addView(applyButton)
         restoreButton = Button(this).apply {
             setText(R.string.fov_restore_windows)
             setOnClickListener {
@@ -245,10 +254,13 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 } else service.requestFovZones(true)
             }
         }
-        body.addView(restoreButton)
-        val tuningHeader = text(R.string.fov_tuning_title, 20f)
-        body.addView(tuningHeader)
-        body.addView(text(R.string.fov_tuning_guide))
+        zoneSection.addView(restoreButton)
+        tuningSection.addView(text(R.string.fov_tuning_title, 23f))
+        tuningSection.addView(text(R.string.fov_tuning_guide))
+        tuningSection.addView(Button(this).apply {
+            setText(R.string.remote_action_zones)
+            setOnClickListener { showSection(tuning = false) }
+        })
         tuneChoice = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity, android.R.layout.simple_spinner_dropdown_item,
                 DexDisplayOverrides.Preset.values().map { getString(it.labelRes) })
@@ -256,7 +268,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             contentDescription = getString(R.string.fov_tuning_title)
             minimumHeight = dp(48)
         }
-        body.addView(tuneChoice)
+        tuningSection.addView(tuneChoice)
         fun tuneButton(label: Int, action: (HandMouseAccessibilityService) -> Unit): Button = Button(this).apply {
             setText(label)
             minHeight = dp(48)
@@ -277,10 +289,10 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         tuneKeep.setText(R.string.fov_tune_keep_short)
         tuneUndo.contentDescription = getString(R.string.fov_tune_undo)
         tuneUndo.setText(R.string.fov_tune_undo_short)
-        body.addView(tuneRead)
-        body.addView(tuneTry)
+        tuningSection.addView(tuneRead)
+        tuningSection.addView(tuneTry)
         tuneStatus = TextView(this).apply { setTextIsSelectable(true) }
-        body.addView(tuneStatus)
+        tuningSection.addView(tuneStatus)
         saveButton = Button(this).apply {
             setText(R.string.fov_save_close)
             setOnClickListener {
@@ -289,9 +301,9 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 else { FovZonePrefs.save(this@FovZoneSettingsActivity, cfg, previewCount.selectedItemPosition+1); finish() }
             }
         }
-        body.addView(saveButton)
+        zoneSection.addView(saveButton)
         scroll = ScrollView(this).apply { addView(body) }
-        jumpToTuning.setOnClickListener { scroll.smoothScrollTo(0, tuningHeader.top) }
+        showSection(savedInstanceState?.getBoolean(EXTRA_SHOW_TUNING) == true)
         trialStatus = TextView(this).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -328,6 +340,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
 
     override fun onPostCreate(savedInstanceState: Bundle?) {
         super.onPostCreate(savedInstanceState)
+        openRequestedSection(intent, initial = true)
         if (savedInstanceState?.getBoolean(EXTRA_SHOW_HELP) == true || intent.getBooleanExtra(EXTRA_SHOW_HELP, false)) {
             intent.removeExtra(EXTRA_SHOW_HELP)
             showZoneHelp()
@@ -337,10 +350,24 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        openRequestedSection(intent)
         if (intent.getBooleanExtra(EXTRA_SHOW_HELP, false)) {
             intent.removeExtra(EXTRA_SHOW_HELP)
             showZoneHelp()
         }
+    }
+
+    private fun openRequestedSection(intent: Intent, initial: Boolean = false) {
+        val tuning = intent.getBooleanExtra(EXTRA_SHOW_TUNING, false)
+        intent.removeExtra(EXTRA_SHOW_TUNING)
+        if (tuning || !initial) showSection(tuning, refresh = tuning)
+    }
+
+    private fun showSection(tuning: Boolean, refresh: Boolean = false) {
+        zoneSection.visibility = if (tuning) View.GONE else View.VISIBLE
+        tuningSection.visibility = if (tuning) View.VISIBLE else View.GONE
+        scroll.scrollTo(0, 0)
+        if (refresh) scroll.post { if (tuneRead.isEnabled) tuneRead.performClick() }
     }
 
     private fun showZoneHelp() {
@@ -362,6 +389,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         outState.putBoolean("clipTop", clipTop.isChecked)
         outState.putInt("previewCount", previewCount.selectedItemPosition)
         outState.putInt("lastCount", lastCount ?: -1)
+        outState.putBoolean(EXTRA_SHOW_TUNING, tuningSection.visibility == View.VISIBLE)
         outState.putInt("tunePreset", tuneChoice.selectedItemPosition)
         outState.putInt("scrollY", scroll.scrollY)
         super.onSaveInstanceState(outState)
