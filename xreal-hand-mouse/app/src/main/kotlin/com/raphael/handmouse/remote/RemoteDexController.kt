@@ -984,7 +984,8 @@ class RemoteDexController(
     override fun restoreIfMaximized() = mutateWindow(close = false, restoreOnly = true)
 
     /** Pre-maximize bounds, stored only after a verified resize, keyed by display and task. */
-    private val restoreBounds = HashMap<Pair<Int, Int>, DexTasks.Bounds>()
+    private data class SavedWindowBounds(val component: String,val bounds: DexTasks.Bounds)
+    private val restoreBounds = HashMap<Pair<Int, Int>, SavedWindowBounds>()
 
     private fun mutateWindow(close: Boolean, restoreOnly: Boolean) {
         val s = bounds() ?: return windowFailure("외부 화면 없음")
@@ -1047,7 +1048,7 @@ class RemoteDexController(
                             logAction("$name caption readback=$result task=${task.id}")
                             if (result == DexTasks.Readback.APPLIED && !close && expected != null &&
                                 DexTasks.isMaximized(expected,full,work)) {
-                                restoreBounds[s.displayId to task.id] = task.bounds
+                                restoreBounds[s.displayId to task.id] = SavedWindowBounds(task.component,task.bounds)
                             }
                             finish(if (result == DexTasks.Readback.APPLIED) null else "창 제어 결과 확인 불가: $result")
                         }
@@ -1084,8 +1085,14 @@ class RemoteDexController(
                 // Restore the predecessor's hardware-tested full-display resize for this
                 // explicit button. FOV tiling still reserves the work area.
                 val expected = if (close) null else if (maximized)
-                    DexTasks.toggleWorkBounds(full,full,work,restoreBounds[key])
+                    DexTasks.toggleWorkBounds(full,full,work,
+                        restoreBounds[key]?.takeIf { it.component==task.component }?.bounds)
                 else full
+                val still = windows.currentRef(s,ref)
+                if (!live() || still == null || still.packageName!=ref.packageName || still.bounds!=ref.bounds) {
+                    finish("창 제어: 대상이 변경되어 중단")
+                    return@listResult
+                }
                 val command = if (expected == null) DexTasks.removeCommand(task.id) else DexTasks.resizeCommand(task.id, expected)
                 logAction("$name point=$point ($source) task=${task.id} ${task.component} ${task.bounds} -> $expected")
                 bridge.runCommand(command) commandResult@{ exit, out ->
@@ -1111,7 +1118,7 @@ class RemoteDexController(
                             when (result) {
                                 DexTasks.Readback.APPLIED -> {
                                     if (expected == null) restoreBounds.remove(key)
-                                    else if (!maximized) restoreBounds[key] = task.bounds
+                                    else if (!maximized) restoreBounds[key] = SavedWindowBounds(task.component,task.bounds)
                                     else restoreBounds.remove(key)
                                     finish()
                                 }

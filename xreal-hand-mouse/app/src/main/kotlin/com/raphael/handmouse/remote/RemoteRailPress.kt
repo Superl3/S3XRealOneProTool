@@ -27,9 +27,12 @@ internal class RemoteRailPress(private val slop: Float) {
         return if (moved) PressClassifier.Outcome.NONE
             else if (hold) PressClassifier.Outcome.LONG else result
     }
-    fun cancel(at: Long,x: Float,y: Float) {
-        press.cancel(at,x,y,false)
+    /** Preserve the known input-filter tap recovery for non-destructive ordinary controls.
+     * Size, close and FOV actions must never be dispatched from cancellation. */
+    fun cancel(at: Long,x: Float,y: Float,allowFilterTap: Boolean = false): PressClassifier.Outcome {
+        val result=press.cancel(at,x,y,allowFilterTap && !armed && !moved)
         armed = false
         moved = true
+        return result
     }
 }

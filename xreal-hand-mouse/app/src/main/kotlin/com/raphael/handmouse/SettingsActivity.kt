@@ -85,7 +85,7 @@ class SettingsActivity : AppCompatActivity() {
          * assignments, ambient light, head calibration, dataset label) or warn about deleting
          * data (enhance-delete-original) or cost storage (gyro log, ~110 MB/h; also too long for
          * a tooltip, which the system cuts at three lines) stay visible. */
-        private val summaryAlwaysVisibleKeys = buttonKeys + listOf("dim_window_readability_note",
+        private val summaryAlwaysVisibleKeys = buttonKeys + listOf("dim_window_readability_note", "remote_action_guide",
             KEY_DIM_START_LUX, KEY_HEAD_COMP, KEY_DATASET_LABEL, KEY_ENHANCE_DELETE_ORIGINAL, KEY_REC_GYRO_LOG,
             "remote_overlay_permission",
         )

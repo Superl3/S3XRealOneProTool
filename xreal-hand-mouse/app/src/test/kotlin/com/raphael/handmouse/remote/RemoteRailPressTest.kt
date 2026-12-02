@@ -21,6 +21,14 @@ class RemoteRailPressTest {
         p.cancel(1100,0f,0f)
         assertEquals(PressClassifier.Outcome.NONE,p.up(1200,0f,0f))
     }
+    @Test fun onlyExplicitOrdinaryFilterTapCanRecover() {
+        val p=RemoteRailPress(12f)
+        p.down(0,0f,0f)
+        assertEquals(PressClassifier.Outcome.TAP,p.cancel(50,0f,0f,true))
+        p.down(1000,0f,0f)
+        p.tick(1500)
+        assertEquals(PressClassifier.Outcome.NONE,p.cancel(1550,0f,0f,true))
+    }
     @Test fun tapAndSlop() {
         val p=RemoteRailPress(12f)
         p.down(0,0f,0f)

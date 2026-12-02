@@ -256,6 +256,8 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
+        <Preference android:key="remote_action_guide" android:title="DeX 리모트 조작 안내"
+            android:summary="에어: 탭 전환 / 길게 리센터. 센터: 탭 리센터 / 길게 FOV 설정. 뒤로·홈: 탭. 창 크기: 탭 전체 크기·복원 / 길게 FOV 재정렬. 닫기: 길게 눌렀다 떼기. 터치패드 모서리 화살표: 패드 확대·축소." />
         <Preference android:key="aura_network_camera" android:title="Aura direct camera research" android:summary="Probe USB Ethernet video candidates (read-only; no activation)" />
         <SwitchPreferenceCompat
             android:key="dim_auto"

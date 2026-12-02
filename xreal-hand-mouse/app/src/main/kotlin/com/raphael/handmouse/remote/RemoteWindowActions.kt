@@ -67,10 +67,16 @@ class RemoteWindowActions(
     internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? = try {
         if (x == null || y == null) null else {
             val list = windows(display.displayId)
-            val selected = applicationWindows(list).filter { boundsOf(it).contains(x.toInt(),y.toInt()) }
-                .maxByOrNull { it.layer }
+            val selected = list.filter { w ->
+                val region=android.graphics.Region()
+                w.getRegionInScreen(region)
+                region.contains(x.toInt(),y.toInt()) &&
+                    !(w.type==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                        w.root?.packageName?.toString()==service.packageName)
+            }.maxByOrNull { it.layer }
             val pkg = selected?.let { it.root?.packageName?.toString() }
-            if (selected == null || pkg == null || DexTasks.isLauncher(pkg) ||
+            if (selected == null || selected.type!=AccessibilityWindowInfo.TYPE_APPLICATION ||
+                selected.parent!=null || pkg == null || DexTasks.isLauncher(pkg) ||
                 pkg == service.packageName || pkg == "com.android.systemui") null
             else TargetRef(selected.id,pkg,boundsOf(selected))
         }

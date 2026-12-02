@@ -46,3 +46,7 @@ Use existing Shizuku am stack list, am task resize, and experimental am task foc
 ## Automated coverage
 
 FovZonesTest exercises the 180 requested geometry combinations, exact equal rows/overlap, aspect preference, dynamic capacity, conservative learning and work-area maximize. FovZoneRunnerTest simulates preflight zero mutations, four-window reorder and restore, clamp rollback, focus rejection and cancellation. These are synthetic tests, not hardware results. Report actual CI and real-device results separately.
+
+## 2026-12-02 interaction correction
+
+See docs/FOV_INTERACTION_REGRESSION.md and docs/WINDOW_READABILITY.md. Latest policy supersedes the V2 short-maximize work-area decision: short window-size requests full physical bounds, because the user reported non-full maximize; recognizes verified system work-area clamp. FOV still reserves the 56px taskbar. Six rail buttons have explicit labels, close is dedicated long hold, no Back-close alias. No size/close/FOV action on cancelled touches. Ordinary harmless taps can use the existing narrow input-filter recovery. FOV settings launches in an isolated handset task. Target must be the top touchable application under the cursor; dock/desktop/system windows and ambiguous tasks fail closed. No positional caption guesses. No-Shizuku fallback is semantic-only. Obtain actual crash stack and perform live tests; CI is not hardware evidence.

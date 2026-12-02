@@ -30,6 +30,7 @@ internal class WindowReadabilityController(
                               val regions: List<DexTasks.Bounds>)
     private var prior: Sample?=null
     private var running=false
+    private var activeKey: Triple<DisplaySelection,String?,String?>?=null
     private val tick=object: Runnable {
         override fun run() {
             if(!running) return
@@ -42,15 +43,22 @@ internal class WindowReadabilityController(
     }
 
     fun refresh() {
+        val preset=prefs.getString(WindowReadabilityPolicy.PRESET_KEY,"off")
+        val selection=context()?.first
+        if(WindowReadabilityPolicy.Preset.read(preset)==WindowReadabilityPolicy.Preset.OFF || selection==null) {
+            stop(); return
+        }
+        val key=Triple(selection,preset,prefs.getString(WindowReadabilityPolicy.SCOPE_KEY,"all"))
+        if(running && activeKey==key) return
         stop()
-        if(WindowReadabilityPolicy.Preset.read(prefs.getString(WindowReadabilityPolicy.PRESET_KEY,"off")) ==
-            WindowReadabilityPolicy.Preset.OFF || context()==null) return
+        activeKey=key
         running=true
         handler.post(tick)
     }
 
     fun stop() {
         running=false
+        activeKey=null
         handler.removeCallbacks(tick)
         clear()
     }

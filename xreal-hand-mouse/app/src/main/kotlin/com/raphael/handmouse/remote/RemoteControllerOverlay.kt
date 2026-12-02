@@ -1423,7 +1423,7 @@ class RemoteControllerOverlay(
             { actions.home() }) { false }.also { homeButtonView = it }
 
     private fun maximizeWindowButton(): View =
-        railButton(R.drawable.ic_remote_expand, "확대", "탭: 창 전체 크기/복원 · 길게: FOV 재정렬",
+        railButton(R.drawable.ic_remote_window_size, "창 크기", "탭: 창 전체 크기/복원 · 길게: FOV 재정렬",
             { actions.toggleMaximize() }) { actions.reapplyFovZones() }
 
     /** Consistent vector + short label. No extra rail buttons. */
@@ -1462,7 +1462,11 @@ class RemoteControllerOverlay(
                 MotionEvent.ACTION_UP -> { v.alpha = 1f; dispatch(press.up(event.eventTime,event.x,event.y)) }
                 MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                     v.alpha = 1f
-                    press.cancel(event.eventTime,event.x,event.y)
+                    val ordinary = icon==R.drawable.ic_remote_air || icon==R.drawable.ic_remote_recenter ||
+                        icon==R.drawable.ic_remote_back || icon==R.drawable.ic_remote_home
+                    val recoverTap = ordinary && event.actionMasked==MotionEvent.ACTION_CANCEL &&
+                        event.flags and MotionEvent.FLAG_CANCELED != 0
+                    dispatch(press.cancel(event.eventTime,event.x,event.y,recoverTap))
                 }
             }
             mainHandler.removeCallbacks(tick)
