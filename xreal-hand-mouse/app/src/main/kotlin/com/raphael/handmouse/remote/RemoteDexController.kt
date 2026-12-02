@@ -186,6 +186,30 @@ class RemoteDexController(
         selection={ readabilityContext()?.first },busy={ windowOperationInProgress },
         bridge=::shellBridge,getLayers=windows::fovLayers,getBlockers=windows::captionMaskBlockers)
     internal fun refreshCaptionMask() = captionMask.refresh()
+    private val displayTuner = DexDisplayTuner(service,
+        target=::tuneTarget,bridge=::shellBridge,
+        otherBusy={ windowMutationBusy || windowActionPending || dragging },
+        modeInfo=::tuneModeInfo,onChanged={ refreshFovContext(); captionMask.refresh() })
+    private fun tuneTarget(): DexDisplayTuner.Target? {
+        val s=bounds() ?: return null
+        if(!isAuraDex(s)) return null
+        val usb=service.getSystemService(android.hardware.usb.UsbManager::class.java)
+        val device=usb.deviceList.values.singleOrNull { it.vendorId==0x3318 && it.productId==0x043a } ?: return null
+        val d=displayManager.getDisplay(s.displayId) ?: return null
+        return DexDisplayTuner.Target(s.displayId,device.deviceId,d.name)
+    }
+    private fun tuneModeInfo(): String {
+        val d=bounds()?.let { displayManager.getDisplay(it.displayId) } ?: return "물리 모드 확인 불가"
+        val m=d.mode
+        return "출력 모드 ${m.physicalWidth}×${m.physicalHeight} @${m.refreshRate}Hz\n지원 모드: "+
+            d.supportedModes.joinToString { "${it.physicalWidth}×${it.physicalHeight}@${it.refreshRate}" }
+    }
+    internal fun requestDexTune(preset: DexDisplayOverrides.Preset?) {
+        if(preset==null) displayTuner.inspect() else displayTuner.start(preset)
+    }
+    internal fun keepDexTune() = displayTuner.keep()
+    internal fun undoDexTune() = displayTuner.undo()
+    internal fun showDexTuneRecovery() = displayTuner.showRecovery()
 
     /** Acts for the waiting window button without the shell's reading; dropped with the shell. */
     private var windowActionTimeout: Runnable? = null
@@ -234,6 +258,7 @@ class RemoteDexController(
             refreshFovContext()
         }
         if (selection?.displayId != sessionDisplayId) {
+            displayTuner.detached()
             windowMutationEpoch++
             windowMutationBusy = false
             restoreBounds.clear()
@@ -270,6 +295,7 @@ class RemoteDexController(
      * window action waiting on it are forgotten, so the next ones start afresh on a new bridge.
      */
     private fun dropShell() {
+        displayTuner.detached()
         captionMask.stop()
         shell?.destroy()
         // A destroyed bridge says nothing more: its raw frames end here, so the window feeds the touchpad.
@@ -902,7 +928,7 @@ class RemoteDexController(
     }.getOrDefault(false)
 
     internal val windowOperationInProgress: Boolean
-        get() = windowMutationBusy || windowActionPending || dragging
+        get() = windowMutationBusy || windowActionPending || dragging || displayTuner.busy
 
     internal fun readabilityContext(): Pair<DisplaySelection,DexTasks.Bounds>? {
         val selection = selectionProvider() ?: return null
@@ -935,7 +961,7 @@ class RemoteDexController(
     internal fun applyFovZones(restore: Boolean): Boolean {
         val s = bounds() ?: return rejectFov("FOV: 외부 화면 없음")
         if (!isAuraDex(s)) return rejectFov("FOV: Aura 물리 DeX 화면 확인 불가")
-        if (windowMutationBusy || windowActionPending || dragging)
+        if (windowOperationInProgress)
             return rejectFov("FOV: 이전 창 제어 또는 드래그 진행 중")
         val bridge = shellBridge()
         if (!bridge.permissionGranted) return rejectFov("FOV: "+bridge.permissionHint())
@@ -1003,7 +1029,7 @@ class RemoteDexController(
         val work = fovWorkArea(s)
         val full = DexTasks.Bounds(0,0,s.width,s.height)
         if (!close && isAuraDex(s) && work == null) return windowFailure("DeX 작업 영역 확인 불가")
-        if (windowMutationBusy || windowActionPending) {
+        if (windowMutationBusy || windowActionPending || displayTuner.busy) {
             windowFailure("이전 창 제어 확인 중")
             return
         }
@@ -1159,7 +1185,7 @@ class RemoteDexController(
     }
 
     override fun minimizeActive() {
-        if (windowMutationBusy) { windowFailure("이전 창 제어 확인 중"); return }
+        if (windowMutationBusy || displayTuner.busy) { windowFailure("이전 창 제어 확인 중"); return }
         val s = bounds()
         if (s == null) {
             logAction("minimizeActive: no display")

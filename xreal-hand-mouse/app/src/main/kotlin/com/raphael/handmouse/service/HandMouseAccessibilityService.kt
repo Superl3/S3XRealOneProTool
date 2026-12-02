@@ -138,6 +138,12 @@ class HandMouseAccessibilityService : AccessibilityService() {
     /** In-process, non-exported FOV settings entry point. Explicit user action only. */
     internal fun requestFovZones(restore: Boolean): Boolean =
         ::remoteController.isInitialized && remoteController.applyFovZones(restore)
+    internal fun requestDexTune(preset: com.raphael.handmouse.remote.DexDisplayOverrides.Preset?) {
+        if (::remoteController.isInitialized) remoteController.requestDexTune(preset)
+    }
+    internal fun keepDexTune() { if (::remoteController.isInitialized) remoteController.keepDexTune() }
+    internal fun undoDexTune() { if (::remoteController.isInitialized) remoteController.undoDexTune() }
+    internal fun showDexTuneRecovery() { if (::remoteController.isInitialized) remoteController.showDexTuneRecovery() }
     private var voiceController: VoiceCommandController? = null
 
     /** Eye Tools fork: keeps the sound on earphones when the glasses are plugged in (spec J, item 5). */

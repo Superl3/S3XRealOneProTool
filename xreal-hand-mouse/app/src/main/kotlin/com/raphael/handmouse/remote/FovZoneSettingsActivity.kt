@@ -28,11 +28,33 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private lateinit var restoreButton: Button
     private lateinit var saveButton: Button
     private var lastCount: Int? = null
+    private lateinit var tuneChoice: Spinner
+    private lateinit var tuneStatus: TextView
+    private lateinit var tuneRead: Button
+    private lateinit var tuneTry: Button
+    private lateinit var tuneKeep: Button
+    private lateinit var tuneUndo: Button
+    private val tuneListener:(DexTuneUiState.State)->Unit={ state ->
+        if(::tuneStatus.isInitialized) {
+            tuneStatus.text=state.message
+            val free=!state.busy && !state.confirming && !FovZoneUiState.value.busy
+            tuneRead.isEnabled=free
+            tuneTry.isEnabled=free
+            tuneChoice.isEnabled=free
+            tuneKeep.isEnabled=state.confirming && !state.busy
+            tuneUndo.isEnabled=state.canUndo && !state.busy && !FovZoneUiState.value.busy
+            applyButton.isEnabled=free
+            restoreButton.isEnabled=free
+            refreshPreview()
+        }
+    }
     private val stateListener: (FovZoneUiState.State)->Unit = { state ->
         if (::status.isInitialized) {
             status.text = state.message
-            applyButton.isEnabled = !state.busy
-            restoreButton.isEnabled = !state.busy
+            val free = !state.busy && !DexTuneUiState.value.busy && !DexTuneUiState.value.confirming
+            applyButton.isEnabled = free
+            restoreButton.isEnabled = free
+            tuneListener(DexTuneUiState.value)
             saveButton.isEnabled = !state.busy
             mode.isEnabled = !state.busy
             width.isEnabled = !state.busy
@@ -58,10 +80,10 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         }
         body.addView(TextView(this).apply { textSize = 23f; text = "DeX FOV Zones" })
         body.addView(TextView(this).apply {
-            text = "리모트 버튼 안내\n에어: 탭 켜기/끄기 · 길게 리센터\n센터: 탭 리센터 · 길게 이 설정\n뒤로 / 홈: 탭만 실행\n확대: 탭 전체 크기/복원 · 길게 재정렬\n닫기: 길게 눌렀다 떼기 (탭은 안내)\n모서리 화살표: 휴대폰 터치패드 크기 변경"
+            text = "리모트 버튼 안내\n에어: 탭 켜기/끄기 · 길게 리센터\n뒤로: 탭 뒤로 · 길게 홈\n창 크기: 탭 전체 크기/복원 · 길게 재정렬\n⋯ 메뉴: FOV 설정 · 닫기(길게)\n모서리 화살표: 휴대폰 터치패드 크기 변경"
         })
         body.addView(TextView(this).apply {
-            text = "실제 DeX 창 배치 · 창 선택 후 최대화 버튼 길게 눌러 재정렬. 리센터 길게: 설정. " +
+            text = "실제 DeX 창 배치 · 창 선택 후 최대화 버튼 길게 눌러 재정렬. ⋯ 메뉴: 설정. " +
                 "배경은 DeX에서 직접 검은색으로 설정하고 Black Lift/디밍은 필요에 따라 끄세요. " +
                 "가로형 창 우선. 좌우는 중앙 높이와 독립적으로 균등 분할하며, 최소 크기에 맞지 않으면 실행하지 않습니다."
         })
@@ -201,12 +223,48 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             }
         }
         body.addView(saveButton)
+        body.addView(TextView(this).apply { textSize=20f; text="DeX 해상도 / DPI 최적화 (실험)" })
+        body.addView(TextView(this).apply {
+            text="Aura 직결 외부 화면만. 한 번에 하나의 override를 시험합니다. 1200p는 논리 해상도이며 실제 출력 모드와 다릅니다. 연결/프로세스/권한이 사라지면 자동 원복을 보장할 수 없습니다."
+        })
+        tuneChoice=Spinner(this).apply {
+            adapter=ArrayAdapter(this@FovZoneSettingsActivity,android.R.layout.simple_spinner_dropdown_item,
+                DexDisplayOverrides.Preset.values().map { it.label })
+        }
+        body.addView(tuneChoice)
+        fun tuneButton(label:String,action:(HandMouseAccessibilityService)->Unit):Button=Button(this).apply {
+            text=label
+            setOnClickListener {
+                val svc=HandMouseAccessibilityService.instance
+                if(svc==null) tuneStatus.text="접근성 서비스 연결 필요"
+                else action(svc)
+            }
+        }
+        tuneRead=tuneButton("현재 출력 및 override 조회") { it.requestDexTune(null) }
+        tuneTry=tuneButton("선택한 프리셋 15초 시험") {
+            val p=DexDisplayOverrides.Preset.values()[tuneChoice.selectedItemPosition]
+            it.requestDexTune(p)
+        }
+        tuneKeep=tuneButton("변경 유지") { it.keepDexTune() }
+        tuneUndo=tuneButton("이전 override 복원") { it.undoDexTune() }
+        for(b in listOf(tuneRead,tuneTry,tuneKeep,tuneUndo)) body.addView(b)
+        tuneStatus=TextView(this)
+        body.addView(tuneStatus)
         setContentView(ScrollView(this).apply { addView(body) })
         refreshPreview()
     }
 
-    override fun onStart() { super.onStart(); FovZoneUiState.observe(stateListener) }
-    override fun onStop() { FovZoneUiState.remove(stateListener); super.onStop() }
+    override fun onStart() {
+        super.onStart()
+        FovZoneUiState.observe(stateListener)
+        DexTuneUiState.observe(tuneListener)
+        HandMouseAccessibilityService.instance?.showDexTuneRecovery()
+    }
+    override fun onStop() {
+        DexTuneUiState.remove(tuneListener)
+        FovZoneUiState.remove(stateListener)
+        super.onStop()
+    }
 
     private fun config(): FovZones.Config? {
         if (!::width.isInitialized || !::height.isInitialized || !::overlap.isInitialized || !::manual.isInitialized || !::clipTop.isInitialized) return null

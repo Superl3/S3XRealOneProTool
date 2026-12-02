@@ -1039,7 +1039,7 @@ class RemoteControllerOverlay(
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         val railWidth = dp(railDp)
         val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
-        val rail = actionRail(airButton(), recenterButton(), backButton(), homeButton(), maximizeWindowButton(), closeWindowButton())
+        val rail = actionRail(airButton(), backButton(), maximizeWindowButton())
         if (prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             rightMargin = gap
         })
@@ -1052,8 +1052,7 @@ class RemoteControllerOverlay(
     private fun actionRail(vararg buttons: View): View = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_VERTICAL
-        // Fit six 44dp controls and five 4dp gaps in 284dp. With an extremely short
-        // display, weights shrink them instead of clipping a bottom button.
+        // Three frequent controls; remaining actions are in the existing settings sheet.
         val stack = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             buttons.forEachIndexed { i, button ->
@@ -1069,7 +1068,7 @@ class RemoteControllerOverlay(
         val shortSide = minOf(metrics.bounds.width() - insets.left - insets.right,
             metrics.bounds.height() - insets.top - insets.bottom) - dp(16)
         addView(stack, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-            minOf(dp(284), shortSide.coerceAtLeast(dp(48)))))
+            minOf(dp(buttons.size*48 + (buttons.size-1)*4), shortSide.coerceAtLeast(dp(48)))))
     }
 
     /** Size against the upright long side and reserve the edge-gesture margins. */
@@ -1415,8 +1414,8 @@ class RemoteControllerOverlay(
         }.apply { setTextColor(Color.rgb(255,150,150)) }
 
     private fun backButton(): View =
-        railButton(R.drawable.ic_remote_back, "뒤로", "탭: DeX 뒤로 · 길게: 동작 없음",
-            { actions.back() }) { false }
+        railButton(R.drawable.ic_remote_back, "뒤로", "탭: DeX 뒤로 · 길게: DeX 홈",
+            { actions.back() }) { actions.home(); true }
 
     private fun homeButton(): View =
         railButton(R.drawable.ic_remote_home, "홈", homeDescription(prefs.airMouse),
@@ -1522,6 +1521,8 @@ class RemoteControllerOverlay(
             headToggle() to rowDp,
             hidePadButtonsToggle() to rowDp,
             buttonRow(dimToggle(), handGestureToggle()) to rowDp,
+            buttonRow(railButton(R.drawable.ic_remote_recenter,"FOV 설정","탭: FOV/해상도 설정",
+                { actions.openFovZoneSettings() }) { false },closeWindowButton()) to (rowDp+8),
             buttonRow(
                 rotateNowButton(),
                 momentary(if (system) "↑ 스크롤" else "↑ 스와이프", if (system) "커서 위치에서 위로 스크롤 (휠 5칸)" else "커서 아래 창 위로 스와이프", textSize = 12f) {
