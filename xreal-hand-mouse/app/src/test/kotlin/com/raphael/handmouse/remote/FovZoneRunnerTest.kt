@@ -18,6 +18,7 @@ class FovZoneRunnerTest {
         val focus = mutableListOf<Int>()
         var alive = true
         var clampFirst = false
+        var clampNegativeTop = false
         var cancelAfterFirstResize = false
         var rejectFocus = false
         var queries = 0
@@ -48,7 +49,8 @@ class FovZoneRunnerTest {
                 val id = p[0]
                 val requested = DexTasks.Bounds(p[1],p[2],p[3],p[4])
                 resize += id to requested
-                val actual = if (clampFirst && resize.size == 1) requested.copy(bottom=requested.top+550) else requested
+                val actual = if (clampFirst && resize.size == 1) requested.copy(bottom=requested.top+550)
+                    else if (clampNegativeTop && requested.top<0) requested.copy(top=0) else requested
                 tasks[id] = tasks.getValue(id).copy(bounds=actual)
                 if (cancelAfterFirstResize && resize.size == 1) alive = false
                 reply(0,"")
@@ -129,6 +131,17 @@ class FovZoneRunnerTest {
         f.run(work,cfg,f.learned!!)
         assertTrue(f.result.contains("INFEASIBLE_LAYOUT"))
         assertTrue(f.resize.isEmpty())
+    }
+
+    @Test fun topClipClampKeepsVerifiedOrdinarySlotsAndOverlap() {
+        val f=Fake(4)
+        f.clampNegativeTop=true
+        f.run(work,cfg.copy(clipTopCaption=true),minimum)
+        assertTrue(f.result.contains("TOP_CLIP_CLAMPED"))
+        assertEquals(DexTasks.Bounds(0,0,672,512),f.tasks.getValue(1).bounds)
+        assertEquals(DexTasks.Bounds(0,452,672,1024),f.tasks.getValue(3).bounds)
+        assertEquals(listOf(3,4,1,2),f.focus)
+        assertNull(f.learned)
     }
 
     @Test fun focusRejectionDoesNotPretendStackingWorked() {

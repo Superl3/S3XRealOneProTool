@@ -46,7 +46,7 @@ import kotlin.math.roundToInt
 
 /**
  * The Remote panel on the phone display: a floating button that expands into the DeX touchpad
- * with a single left/right thumb rail for Air Mouse, Recenter, Back, Home, Maximize and Close.
+ * with three primary thumb controls (Air, Back, Window); settings and close in the existing sheet.
  * The more menu holds keyboard, settings, handedness override and quick apps. The panel uses
  * an application overlay, below the system shade, not an accessibility overlay.
  *
@@ -1481,13 +1481,20 @@ class RemoteControllerOverlay(
      * landscape column, [LANDSCAPE_HEIGHT_DP] high) packs them 5 dp apart with lower switch rows, so
      * all of them fit that height.
      */
-    private fun settingsSheet(compact: Boolean): View = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        val gap = if (compact) 5 else 6
-        settingsRows(if (compact) 38 else 44).forEachIndexed { i, (row, heightDp) ->
-            addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(heightDp)).apply {
-                if (i > 0) topMargin = dp(gap)
-            })
+    private fun settingsSheet(compact: Boolean): View {
+        val content=LinearLayout(context).apply {
+            orientation=LinearLayout.VERTICAL
+            val gap=if(compact) 5 else 6
+            settingsRows(if(compact) 38 else 44).forEachIndexed { i,(row,heightDp) ->
+                addView(row,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(heightDp)).apply {
+                    if(i>0) topMargin=dp(gap)
+                })
+            }
+        }
+        // The menu may have more rows than the landscape panel height. Keep all reachable.
+        return android.widget.ScrollView(context).apply {
+            isFillViewport=false
+            addView(content,android.widget.ScrollView.LayoutParams(-1,-2))
         }
     }
 

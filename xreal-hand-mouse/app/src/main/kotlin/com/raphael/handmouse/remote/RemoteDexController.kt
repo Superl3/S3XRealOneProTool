@@ -205,7 +205,11 @@ class RemoteDexController(
             d.supportedModes.joinToString { "${it.physicalWidth}×${it.physicalHeight}@${it.refreshRate}" }
     }
     internal fun requestDexTune(preset: DexDisplayOverrides.Preset?) {
-        if(preset==null) displayTuner.inspect() else displayTuner.start(preset)
+        if(preset==null) displayTuner.inspect() else {
+            captionMask.clear()
+            cursor.setWindowReadability(emptyList(),0f,false)
+            displayTuner.start(preset)
+        }
     }
     internal fun keepDexTune() = displayTuner.keep()
     internal fun undoDexTune() = displayTuner.undo()
@@ -1124,7 +1128,7 @@ class RemoteDexController(
                 // explicit button. FOV tiling still reserves the work area.
                 val config = FovZonePrefs.read(service)
                 val top = if (!close && !maximized && isAuraDex(s) && work?.top==0 && config.clipTopCaption)
-                    minOf(config.overlapPx,SystemCursorQuery.captionHeight(task,decor.orEmpty()) ?: 0) else 0
+                    minOf(config.overlapPx,SystemCursorQuery.captionHeight(task,decor.orEmpty()) ?: fovSession.caption(task) ?: 0) else 0
                 val expected = if (close) null else if (maximized)
                     DexTasks.toggleWorkBounds(full,full,work,saved?.bounds)
                 else full.copy(top=-top)
@@ -1169,7 +1173,25 @@ class RemoteDexController(
                                     else finish("창 제어 결과 미확인 · 다른 동작으로 대체하지 않음")
                                 DexTasks.Readback.UNKNOWN -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
                                     else finish("창 제어 결과 확인 불가: 작업 목록을 읽지 못함")
-                                DexTasks.Readback.OTHER_CHANGE -> finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
+                                DexTasks.Readback.OTHER_CHANGE -> {
+                                    val actual=report.tasks.singleOrNull { it.id==task.id && it.displayId==s.displayId &&
+                                        it.component==task.component && it.visible }
+                                    if(top>0 && actual!=null && report.completeFor(s.displayId) && live()) {
+                                        // A rejected offscreen maximize is not a successful fullscreen.
+                                        // Restore the same verified task, not an unrelated focused window.
+                                        bridge.runCommand(DexTasks.resizeCommand(task.id,task.bounds)) { rc,_ ->
+                                            if(!live()) { finish(); return@runCommand }
+                                            mainHandler.postDelayed({
+                                                if(!live()) { finish(); return@postDelayed }
+                                                bridge.runCommand(DexTasks.LIST_COMMAND) { q,read ->
+                                                    if(!live()) { finish(); return@runCommand }
+                                                    val ok=rc==0 && q==0 && DexTasks.readback(task,task.bounds,DexTasks.snapshot(read))==DexTasks.Readback.APPLIED
+                                                    finish(if(ok) "화면 밖 캡션 이동 제한 · 이전 창 크기 복원" else "화면 밖 이동 제한 · 원복 미확인")
+                                                }
+                                            },300L)
+                                        }
+                                    } else finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
+                                }
                             }
                         }
                     }

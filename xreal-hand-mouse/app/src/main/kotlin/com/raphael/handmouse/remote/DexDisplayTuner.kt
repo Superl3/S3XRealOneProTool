@@ -23,20 +23,30 @@ internal class DexDisplayTuner(context:Context,
     private var trial:Trial?=null
     private var pending=false
     private var confirming=false
-    private val timeout=Runnable { if(confirming) undo() }
+    private var expired=false
+    private val timeout=object: Runnable {
+        override fun run() {
+            if(!confirming) return
+            expired=true
+            if(otherBusy()) {
+                publish("확인 시간 종료 · 진행 중인 입력이 끝나면 이전 값 복원")
+                handler.postDelayed(this,500L)
+            } else undo()
+        }
+    }
     val busy get()=pending || confirming
     private fun publish(message:String) {
         val note=prefs.getString("manual",null)
         DexTuneUiState.publish(DexTuneUiState.State(message+(note?.let {"\n$it"} ?: ""),
-            pending,confirming,trial!=null && !pending))
+            pending || (confirming && expired),confirming && !expired,trial!=null && !pending && !expired))
         Log.i("DexDisplayTune",message)
     }
     private fun matches(t:Target)=target()==t
     private fun recovery(t:Trial):String {
         val args=DexDisplayOverrides.command(t.target.id,t.preset,t.before)
-        return "이전 값 복구 명령 (현재 Aura ID 확인 후): adb shell "+args.drop(1).joinToString(" ","wm ")
+        return "복구 명령 (현재 Aura ID 확인 후 마지막 ID 교체): adb shell "+args.drop(1).dropLast(1).joinToString(" ","wm ")+" <Aura ID>"
     }
-    private fun retain(t:Trial) { prefs.edit().putString("manual",recovery(t)).commit() }
+    private fun retain(t:Trial) = prefs.edit().putString("manual",recovery(t)).commit()
     private fun forget() { trial=null; prefs.edit().remove("manual").apply() }
     private fun ready():Target? {
         if(busy || otherBusy()) { publish("다른 시험/창 제어 진행 중"); return null }
@@ -46,7 +56,7 @@ internal class DexDisplayTuner(context:Context,
         return t
     }
     private fun fail(message:String) {
-        generation++; pending=false; confirming=false; handler.removeCallbacks(timeout)
+        generation++; pending=false; confirming=false; expired=false; handler.removeCallbacks(timeout)
         publish(message)
         onChanged()
     }
@@ -85,7 +95,8 @@ internal class DexDisplayTuner(context:Context,
             if(before==null) { fail("이전 override 확인 불가 · 변경하지 않음"); return@read }
             if(DexDisplayOverrides.matches(p,before)) { pending=false; publish("이미 해당 설정: "+before.description()); return@read }
             val a=Trial(t,p,before)
-            trial=a; retain(a)
+            if(!retain(a)) { fail("이전 값 저장 실패 · 변경하지 않음"); return@read }
+            trial=a
             exec(t,DexDisplayOverrides.command(t.id,p)) { code,_ ->
                 handler.postDelayed({
                     if(trial!=a || !pending) return@postDelayed
@@ -93,7 +104,7 @@ internal class DexDisplayTuner(context:Context,
                         if(actual!=null && DexDisplayOverrides.matches(p,actual)) {
                             pending=false
                             if(code!=0) { publish("명령 오류이나 override 관측됨 · 원복 시도"); undo(); return@read }
-                            confirming=true
+                            confirming=true; expired=false
                             publish("15초 안에 유지 선택. 미확인 시 이전 값 복원.\n"+modeInfo()+"\n"+actual.description())
                             handler.removeCallbacks(timeout); handler.postDelayed(timeout,15_000L)
                             onChanged()
@@ -106,7 +117,7 @@ internal class DexDisplayTuner(context:Context,
         }
     }
     fun keep() {
-        if(!confirming) return
+        if(!confirming || expired) return
         confirming=false; handler.removeCallbacks(timeout)
         publish("현재 override 유지 · 이전 값은 이 연결에서 원복 가능")
         onChanged()
@@ -114,7 +125,7 @@ internal class DexDisplayTuner(context:Context,
     fun undo() {
         val a=trial ?: run { publish("현재 연결에 복원할 시험 없음"); return }
         if(pending || otherBusy()) return
-        handler.removeCallbacks(timeout); confirming=false
+        handler.removeCallbacks(timeout); confirming=false; expired=false
         if(!matches(a.target) || !bridge().permissionGranted) {
             trial=null; fail("연결/권한 변경 · 이전 값 자동 복원 불가"); return
         }
