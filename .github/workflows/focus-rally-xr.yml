@@ -1,0 +1,38 @@
+name: Focus Rally XR
+on:
+  push:
+    branches: [experiment/focus-rally-xr]
+    paths: ['focus-rally-xr/**', '.github/workflows/focus-rally-xr.yml']
+  pull_request:
+    paths: ['focus-rally-xr/**', '.github/workflows/focus-rally-xr.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: focus-rally-xr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/engine.test.cjs
+      - run: node --check app/src/main/assets/game.js
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Focus-Rally-XR-debug
+          path: focus-rally-xr/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
