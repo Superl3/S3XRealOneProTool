@@ -26,6 +26,7 @@ internal class FovZoneRunner(
     private var captionMissing = false
     private var missingOriginals = 0
     private var focusUnavailable = false
+    private var topClipClamped = false
 
     private fun finish(status: String) {
         if (finished) return
@@ -93,33 +94,26 @@ internal class FovZoneRunner(
         }
     }
     private fun prepare(tasks: List<DexTasks.Task>, frames: List<SystemCursorQuery.Frame>) {
+        val heights = tasks.associate { t ->
+            val measured = SystemCursorQuery.captionHeight(t,frames)
+            if (measured != null) session.rememberCaption(t,measured)
+            val known = measured ?: session.caption(t)
+            if (known != null) log("Caption task=${t.id} px=$known source=${if (measured != null) "measured" else "same-session cache"}")
+            else if (config.manualOverlap) log("Caption task=${t.id} manual px=${config.overlapPx}; content may be obscured")
+            t.id to known
+        }
         val plan = try {
-            FovZones.plan(work,config,tasks,minimum) { t ->
-                val b = t.bounds
-                val matches = frames.filter { f ->
-                    val h = f.bottom-f.top
-                    h in 12..120 && kotlin.math.abs(f.left-b.left) <= 8 &&
-                        kotlin.math.abs(f.right-b.right) <= 8 && kotlin.math.abs(f.top-b.top) <= 8
-                }
-                val measured = matches.singleOrNull()?.let { it.bottom-it.top }
-                if (measured != null) session.rememberCaption(t,measured)
-                val known = measured ?: session.caption(t)
-                if (known != null) {
-                    log("Caption task=${t.id} px=$known source=${if (measured != null) "measured" else "same-session cache"}")
-                    known
-                } else if (config.manualOverlap) {
-                    log("Caption task=${t.id} manual px=${config.overlapPx}; content may be obscured")
-                    config.overlapPx
-                } else 0
-            }
+            FovZones.plan(work,config,tasks,minimum,topCaption={ heights[it.id] ?: 0 }) {
+                heights[it.id] ?: if (config.manualOverlap) config.overlapPx else 0
+            }.toMutableList()
         } catch (_: Exception) { finish("INVALID_LAYOUT"); return }
         captionMissing = config.overlapPx > 0 && plan.any { p ->
             p.overlap == 0 && plan.any { q -> q.slot.column == p.slot.column && q.slot.content.bottom == p.slot.content.top }
         }
-        plan.forEach { log("Plan task=${it.task.id} slot=${it.slot.cell} bounds=${it.bounds} overlap=${it.overlap}") }
+        plan.forEach { log("Plan task=${it.task.id} slot=${it.slot.cell} bounds=${it.bounds} overlap=${it.overlap} topClip=${it.topClip}") }
         resizeNext(plan,0)
     }
-    private fun resizeNext(plan: List<FovZones.Placement>, index: Int) {
+    private fun resizeNext(plan: MutableList<FovZones.Placement>, index: Int) {
         if (!valid()) { finish("CANCELLED"); return }
         if (index == plan.size) { focusNext(plan,FovZones.focusOrder(plan),0); return }
         val p = plan[index]
@@ -136,13 +130,18 @@ internal class FovZoneRunner(
                 later(300) {
                     read { report ->
                         val actual = same(report,current)
-                        if (actual?.bounds != p.bounds) {
+                        if (p.topClip > 0 && actual?.bounds == p.slot.content) {
+                            plan[index] = p.copy(bounds=p.slot.content,topClip=0)
+                            topClipClamped = true
+                            log("TOP_CLIP_CLAMPED task=${p.task.id} actual=${actual?.bounds}")
+                            resizeNext(plan,index+1)
+                        } else if (actual?.bounds != p.bounds) {
                             log("RESIZE_MISMATCH task=${current.id} requested=${p.bounds} actual=${actual?.bounds}")
                             // Android min-size clamping can intrude into reserved FOV. Roll back this
                             // task only when identity is still known, and stop the batch.
                             if (actual == null) finish("PARTIAL_RESIZE · 복원 필요")
                             else {
-                                val learned = minimum.learnedFrom(p.bounds,actual.bounds,current.bounds,work)
+                                val learned = if (p.topClip > 0) minimum else minimum.learnedFrom(p.bounds,actual.bounds,current.bounds,work)
                                 if (learned != minimum) {
                                     log("MIN_SIZE_LEARNED old=$minimum new=$learned")
                                     onLearn(learned)
@@ -184,6 +183,7 @@ internal class FovZoneRunner(
             finish(when {
                 focusUnavailable -> "BOUNDS_VERIFIED · Z_ORDER_UNAVAILABLE"
                 !ok -> "BOUNDS_VERIFIED · Z_ORDER_UNVERIFIED"
+                topClipClamped -> "BOUNDS_VERIFIED · TOP_CLIP_CLAMPED · 노출 캡션 확인"
                 captionMissing -> "BOUNDS_VERIFIED · 일부 상단바 미확인"
                 else -> "BOUNDS_VERIFIED · 시야/상단바 육안 확인"
             })

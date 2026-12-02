@@ -984,7 +984,8 @@ class RemoteDexController(
     override fun restoreIfMaximized() = mutateWindow(close = false, restoreOnly = true)
 
     /** Pre-maximize bounds, stored only after a verified resize, keyed by display and task. */
-    private data class SavedWindowBounds(val component: String,val bounds: DexTasks.Bounds)
+    private data class SavedWindowBounds(val component: String,val bounds: DexTasks.Bounds,
+        val maximizedBounds: DexTasks.Bounds? = null)
     private val restoreBounds = HashMap<Pair<Int, Int>, SavedWindowBounds>()
 
     private fun mutateWindow(close: Boolean, restoreOnly: Boolean) {
@@ -1076,7 +1077,9 @@ class RemoteDexController(
                     finish("창 제어: 작업 ID 매칭 실패 · 다른 창에 명령하지 않음")
                     return@listResult
                 }
-                val maximized = DexTasks.isMaximized(task.bounds,full,work)
+                val saved = restoreBounds[s.displayId to task.id]?.takeIf { it.component==task.component }
+                val maximized = DexTasks.isMaximized(task.bounds,full,work) ||
+                    (saved?.maximizedBounds == task.bounds)
                 if (restoreOnly && !maximized) {
                     captionFallback("task not display-sized; restore caption only")
                     return@listResult
@@ -1084,10 +1087,12 @@ class RemoteDexController(
                 val key = s.displayId to task.id
                 // Restore the predecessor's hardware-tested full-display resize for this
                 // explicit button. FOV tiling still reserves the work area.
+                val config = FovZonePrefs.read(service)
+                val top = if (!close && !maximized && isAuraDex(s) && work?.top==0 && config.clipTopCaption)
+                    minOf(config.overlapPx,SystemCursorQuery.captionHeight(task,decor.orEmpty()) ?: 0) else 0
                 val expected = if (close) null else if (maximized)
-                    DexTasks.toggleWorkBounds(full,full,work,
-                        restoreBounds[key]?.takeIf { it.component==task.component }?.bounds)
-                else full
+                    DexTasks.toggleWorkBounds(full,full,work,saved?.bounds)
+                else full.copy(top=-top)
                 val still = windows.currentRef(s,ref)
                 if (!live() || still == null || still.packageName!=ref.packageName || still.bounds!=ref.bounds) {
                     finish("창 제어: 대상이 변경되어 중단")
@@ -1109,16 +1114,19 @@ class RemoteDexController(
                             val report = DexTasks.snapshot(readOut)
                             var result = if (readExit == 0) DexTasks.readback(task,expected,report)
                                 else DexTasks.Readback.UNKNOWN
-                            if (!close && !maximized && work != null && readExit == 0 &&
-                                DexTasks.readback(task,work,report)==DexTasks.Readback.APPLIED) {
+                            if (!close && !maximized && readExit == 0 &&
+                                (DexTasks.readback(task,full,report)==DexTasks.Readback.APPLIED ||
+                                 (work != null && DexTasks.readback(task,work,report)==DexTasks.Readback.APPLIED))) {
                                 result = DexTasks.Readback.APPLIED
-                                logAction("$name system clamped full resize to work area")
+                                logAction("$name system clamped/accepted full resize; requested top=$top")
                             }
                             logAction("$name task=${task.id} readback=$result exit=$readExit")
                             when (result) {
                                 DexTasks.Readback.APPLIED -> {
                                     if (expected == null) restoreBounds.remove(key)
-                                    else if (!maximized) restoreBounds[key] = SavedWindowBounds(task.component,task.bounds)
+                                    else if (!maximized) restoreBounds[key] = SavedWindowBounds(task.component,task.bounds,
+                                        report.tasks.singleOrNull { it.id==task.id && it.displayId==s.displayId &&
+                                            it.component==task.component }?.bounds)
                                     else restoreBounds.remove(key)
                                     finish()
                                 }

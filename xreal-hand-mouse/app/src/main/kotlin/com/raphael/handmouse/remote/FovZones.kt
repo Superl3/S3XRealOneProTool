@@ -12,6 +12,7 @@ internal object FovZones {
         val centerHeight: Int = 32,
         val overlapPx: Int = 60,
         val manualOverlap: Boolean = false,
+        val clipTopCaption: Boolean = false,
     ) {
         fun valid() = centerWidth in 20..65 && centerHeight in 25..75 && overlapPx in 0..120
     }
@@ -51,7 +52,8 @@ internal object FovZones {
         val feasible get() = requested > 0 && slots.size == requested
         fun failure() = "INFEASIBLE_LAYOUT requested=$requested capacity=$capacity required=${minimum.width}x${minimum.height}px"
     }
-    data class Placement(val task: DexTasks.Task, val slot: Slot, val bounds: DexTasks.Bounds, val overlap: Int)
+    data class Placement(val task: DexTasks.Task, val slot: Slot, val bounds: DexTasks.Bounds, val overlap: Int,
+                         val topClip: Int = 0)
 
     private fun rect(l: Int, t: Int, r: Int, b: Int) = DexTasks.Bounds(l,t,r,b)
     fun intersects(a: DexTasks.Bounds, b: DexTasks.Bounds) =
@@ -130,7 +132,8 @@ internal object FovZones {
     }
 
     fun plan(work: DexTasks.Bounds, config: Config, tasks: List<DexTasks.Task>,
-             minimum: Minimum = Minimum(), caption: (DexTasks.Task) -> Int): List<Placement> {
+             minimum: Minimum = Minimum(), topCaption: (DexTasks.Task) -> Int = { 0 },
+             caption: (DexTasks.Task) -> Int): List<Placement> {
         require(tasks.map { it.id }.distinct().size == tasks.size)
         val ordered = tasks.sortedBy { it.id }
         val layout = layout(work,config,ordered.size,minimum)
@@ -141,12 +144,15 @@ internal object FovZones {
                 it.content.left == slot.content.left && it.content.right == slot.content.right }
             val overlap = if (above != null) minOf(config.overlapPx,caption(task).coerceAtLeast(0),
                 slot.content.height/3,above.content.height/3) else 0
-            Placement(task,slot,slot.content.copy(top=slot.content.top-overlap),overlap)
+            // Only physically topmost slots may extend offscreen. No manual guesses here.
+            val clip = if (config.clipTopCaption && work.top == 0 && slot.content.top == 0)
+                minOf(config.overlapPx,topCaption(task).coerceIn(0,120),slot.content.height/3) else 0
+            Placement(task,slot,slot.content.copy(top=slot.content.top-overlap-clip),overlap,clip)
         }
         val clear = clearArea(work,config)
         require(result.none { intersects(it.bounds,clear) })
         require(result.all { it.bounds.left >= work.left && it.bounds.right <= work.right &&
-            it.bounds.top >= work.top && it.bounds.bottom <= work.bottom && minimum.accepts(it.bounds) })
+            it.bounds.top >= work.top-it.topClip && it.bounds.bottom <= work.bottom && minimum.accepts(it.bounds) })
         return result
     }
 

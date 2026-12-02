@@ -93,6 +93,16 @@ internal object SystemCursorQuery {
         return first
     }
 
+    /** Unique measured caption aligned with the actual task. */
+    fun captionHeight(task: DexTasks.Task, frames: List<Frame>): Int? {
+        val b=task.bounds
+        return frames.filter { f ->
+            f.displayId==task.displayId && f.bottom-f.top in 12..120 &&
+                kotlin.math.abs(f.left-b.left)<=8 && kotlin.math.abs(f.right-b.right)<=8 &&
+                kotlin.math.abs(f.top-b.top)<=8
+        }.singleOrNull()?.let { it.bottom-it.top }
+    }
+
     /** Frames of the decoration window lines on [displayId]; empty frames are skipped. */
     fun parseDecor(output: String, displayId: Int): List<Frame> = output.lineSequence().mapNotNull { line ->
         val d = WINDOW_DISPLAY.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null

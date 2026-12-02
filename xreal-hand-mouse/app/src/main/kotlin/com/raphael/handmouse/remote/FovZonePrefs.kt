@@ -26,12 +26,14 @@ internal object FovZonePrefs {
             centerHeight = p.getInt("center_height",32).coerceIn(25,75),
             overlapPx = p.getInt("overlap_px",60).coerceIn(0,120),
             manualOverlap = p.getBoolean("manual_overlap",false),
+            clipTopCaption = p.getBoolean("clip_top_caption",false),
         )
     }
     fun save(c: Context, v: FovZones.Config) {
         require(v.valid())
         prefs(c).edit().putString("mode",v.mode.name).putInt("center_width",v.centerWidth)
             .putInt("center_height",v.centerHeight).putInt("overlap_px",v.overlapPx)
-            .putBoolean("manual_overlap",v.manualOverlap).putBoolean("configured",true).apply()
+            .putBoolean("manual_overlap",v.manualOverlap).putBoolean("clip_top_caption",v.clipTopCaption)
+            .putBoolean("configured",true).apply()
     }
 }

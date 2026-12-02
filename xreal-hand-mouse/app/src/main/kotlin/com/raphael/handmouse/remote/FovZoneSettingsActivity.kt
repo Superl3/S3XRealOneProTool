@@ -19,6 +19,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private lateinit var height: EditText
     private lateinit var overlap: EditText
     private lateinit var manual: CheckBox
+    private lateinit var clipTop: CheckBox
     private lateinit var preview: View
     private lateinit var status: TextView
     private lateinit var estimate: TextView
@@ -38,6 +39,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             height.isEnabled = !state.busy
             overlap.isEnabled = !state.busy
             manual.isEnabled = !state.busy
+            clipTop.isEnabled = !state.busy
             val count = state.taskCount
             if (count != null && count != lastCount && count in 1..8) previewCount.setSelection(count-1)
             lastCount = count
@@ -107,6 +109,13 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             isChecked = v.manualOverlap
         }
         body.addView(manual)
+        clipTop = CheckBox(this).apply {
+            text = "최상단 캡션을 화면 밖으로 밀기 (실험, 최대화에도 적용)"
+            isChecked = v.clipTopCaption
+            setOnCheckedChangeListener { _,_ -> refreshPreview() }
+        }
+        body.addView(clipTop)
+        body.addView(TextView(this).apply { text = "실측 캡션만 화면 위로 이동. DeX가 제한하면 정상 배치 유지 또는 원복합니다. 노출 캡션 가리기는 디밍 설정에서 선택하세요." })
         body.addView(TextView(this).apply { text = "미리보기 창 수 (실제 적용은 현재 DeX 창 수 기준)" })
         previewCount = Spinner(this).apply {
             adapter = ArrayAdapter(this@FovZoneSettingsActivity,android.R.layout.simple_spinner_dropdown_item,
@@ -133,8 +142,15 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                     val b = slot.content
                     p.color = Color.rgb(42,76,105)
                     canvas.drawRect(b.left*sx+2,b.top*sy+2,b.right*sx-2,b.bottom*sy-2,p)
+                    val above = layout.slots.any { it.column==slot.column && it.content.bottom==b.top &&
+                        it.content.left==b.left && it.content.right==b.right }
+                    val estimatedCaption = (60f*state.minimum.height/456).toInt().coerceIn(12,120)
+                    val hidden = if (above || (cfg.clipTopCaption && work.top==0 && b.top==0))
+                        minOf(cfg.overlapPx,estimatedCaption) else 0
                     p.color = Color.rgb(112,144,167)
-                    canvas.drawRect(b.left*sx+2,b.top*sy+2,b.right*sx-2,minOf(b.bottom,b.top+60)*sy,p)
+                    val exposed = estimatedCaption-hidden
+                    if (exposed>0) canvas.drawRect(b.left*sx+2,b.top*sy+2,b.right*sx-2,
+                        minOf(b.bottom,b.top+exposed)*sy,p)
                     p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER; p.textSize = 12*resources.displayMetrics.scaledDensity
                     canvas.drawText(slot.cell,(b.left+b.right)*sx/2,(b.top+b.bottom)*sy/2,p)
                 }
@@ -193,12 +209,12 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     override fun onStop() { FovZoneUiState.remove(stateListener); super.onStop() }
 
     private fun config(): FovZones.Config? {
-        if (!::width.isInitialized || !::height.isInitialized || !::overlap.isInitialized || !::manual.isInitialized) return null
+        if (!::width.isInitialized || !::height.isInitialized || !::overlap.isInitialized || !::manual.isInitialized || !::clipTop.isInitialized) return null
         return FovZones.Config(
             FovZones.Mode.values().getOrNull(mode.selectedItemPosition) ?: return null,
             width.text.toString().toIntOrNull() ?: return null,
             height.text.toString().toIntOrNull() ?: return null,
-            overlap.text.toString().toIntOrNull() ?: return null,manual.isChecked,
+            overlap.text.toString().toIntOrNull() ?: return null,manual.isChecked,clipTop.isChecked,
         ).takeIf { it.valid() }
     }
     private fun refreshPreview() {
@@ -212,7 +228,8 @@ class FovZoneSettingsActivity : AppCompatActivity() {
             val b = s.content
             val ratio = String.format(java.util.Locale.US,"%.2f",s.ratio)
             val above = layout.slots.any { it.column == s.column && it.content.bottom == b.top }
-            val potential = if (above) minOf(cfg.overlapPx,b.height/3) else 0
+            val potential = if (above || (cfg.clipTopCaption && work.top==0 && b.top==0))
+                minOf(cfg.overlapPx,b.height/3) else 0
             val extra = if (potential > 0) " · 겹침 적용 시 요청 높이 최대 ${b.height+potential}px" else ""
             "${s.cell}: ${b.width}×${b.height}px · $ratio:1" +
                 (if (s.landscape) " 가로형" else " 세로형") + extra
@@ -220,7 +237,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         val actualCount = state.taskCount?.let { " · 마지막 조회 $it 창" }.orEmpty()
         val base = "${if (state.work == null) "참고" else "DeX"} ${work.width}×${work.height}px · 최소 계획 ${state.minimum.width}×${state.minimum.height}px\n" +
             "가능 창 수 ${layout.capacity}$actualCount (폭 하한은 보수적 기준)\n" +
-            "슬롯 비율 기준; 제목 표시줄 제외 실제 콘텐츠 비율과는 다를 수 있음.\n"
+            "슬롯 비율 기준; 캡션 그림은 겹침/화면 밖 이동 성공을 가정한 예상이며 실측 아님.\n"
         estimate.text = base + if (layout.feasible) lines.joinToString("\n") else layout.failure()
     }
 }
