@@ -184,7 +184,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                 canvas.save()
                 canvas.translate((this.width - work.width * scale) / 2, (this.height - work.height * scale) / 2)
                 canvas.translate(-work.left * scale, -work.top * scale)
-                for (slot in layout.slots) {
+                for ((index, slot) in layout.slots.withIndex()) {
                     val b = slot.content
                     p.color = Color.rgb(42, 76, 105)
                     canvas.drawRect(b.left * scale + 2, b.top * scale + 2, b.right * scale - 2, b.bottom * scale - 2, p)
@@ -192,7 +192,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
                     p.color = Color.WHITE
                     p.textAlign = Paint.Align.CENTER
                     p.textSize = 12 * resources.displayMetrics.scaledDensity
-                    canvas.drawText(slot.cell, (b.left + b.right) * scale / 2, (b.top + b.bottom) * scale / 2, p)
+                    canvas.drawText((index + 1).toString(), (b.left + b.right) * scale / 2, (b.top + b.bottom) * scale / 2, p)
                 }
                 p.color = Color.rgb(105, 204, 164)
                 p.style = Paint.Style.STROKE
@@ -370,18 +370,22 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         if (cfg == null) { estimate.setText(R.string.fov_invalid_numbers); return }
         val state = FovZoneUiState.value
         val work = state.work ?: DexTasks.Bounds(0, 0, 1920, 1024)
-        val layout = ManualZonePlan.layout(work, cfg, previewCount.selectedItemPosition + 1, state.minimum)
-        val lines = layout.slots.map { s ->
+        val requestedCount = previewCount.selectedItemPosition + 1
+        val layout = ManualZonePlan.layout(work, cfg, requestedCount, state.minimum)
+        val lines = layout.slots.mapIndexed { index, s ->
             val b = s.content
             val ratio = String.format(java.util.Locale.US, "%.2f", s.ratio)
-            getString(R.string.fov_slot_estimate, s.cell, b.width, b.height, ratio,
+            getString(R.string.fov_slot_estimate, index + 1, b.width, b.height, ratio,
                 getString(if (s.landscape) R.string.fov_landscape else R.string.fov_portrait))
         }
         val actualCount = state.taskCount?.let { getString(R.string.fov_last_count, it) }.orEmpty()
         val source = getString(if (state.work == null) R.string.fov_reference else R.string.fov_measured)
         val base = getString(R.string.fov_estimate_summary, source, work.width, work.height,
             state.minimum.width, state.minimum.height, layout.capacity, actualCount)
-        estimate.text = base + if (layout.feasible) lines.joinToString("\n") else layout.failure()
+        val limit = if (layout.slots.size < requestedCount) {
+            getString(R.string.fov_zone_count_limited, layout.slots.size, requestedCount) + "\n"
+        } else ""
+        estimate.text = base + limit + lines.joinToString("\n")
         preview.contentDescription = estimate.text
     }
 

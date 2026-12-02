@@ -1138,7 +1138,10 @@ class RemoteDexController(
         if(dragging) endDrag()
         if(windowOperationInProgress) return rejectFov(service.getString(R.string.zone_busy))
         val bridge=shellBridge()
-        if(!bridge.permissionGranted) return rejectFov(bridge.permissionHint())
+        if (!bridge.permissionGranted) {
+            if (!bridge.requestPermission()) return rejectFov(bridge.permissionHint())
+            return false
+        }
         val work=fovWorkArea(s) ?: return rejectFov(service.getString(R.string.zone_unavailable))
         val density=fovDensity(s) ?: return rejectFov(service.getString(R.string.zone_unavailable))
         val config=FovZonePrefs.read(service)
@@ -1191,7 +1194,7 @@ class RemoteDexController(
                         else occupant?.let(::zoneLabel),
                     occupant==source,ManualZonePlan.plan(work,minimum,z.slots,tasks,source,st.slot.cell)!=null)
             }
-            preview(RemoteZonePreview(zoneLabel(source),cells))
+            preview(RemoteZonePreview(zoneLabel(source), z.work.width.toFloat() / z.work.height, cells))
             mainHandler.postDelayed({
                 if(zonePicker===z && !z.moving) closeZone(z,service.getString(R.string.zone_cancelled))
             },45_000L)

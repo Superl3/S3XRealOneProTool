@@ -15,7 +15,7 @@
     <string name="remote_settings_open">설정 열기: 속도, 감도, 머리 보정, FOV / DPI, 창 닫기</string>
     <string name="remote_settings_close">설정 닫기</string>
     <string name="remote_action_failed">%1$s 실행 실패 · 연결 상태를 확인한 뒤 다시 시도하세요.</string>
-    <string name="remote_rail_hold_hint">길게 떼기: 뒤로 = 홈 · 창 = 재정렬</string>
+    <string name="remote_rail_hold_hint">길게 눌렀다 떼기: 뒤로 = 홈 · 창 크기 = Zone</string>
     <string name="remote_air_hold_hint">에어를 길게 눌렀다 떼기 = 리센터</string>
     <string name="remote_pad_menu_hint">⋯ → ⚙: FOV / DPI · 창 닫기</string>
     <string name="fov_title">DeX FOV Zones</string>
@@ -47,13 +47,14 @@
     <string name="fov_tune_undo_short">원복</string>
     <string name="fov_trial_countdown">자동 복원 %1$d초</string>
     <string name="fov_overlap_estimate"> · 겹침 요청 높이 최대 %1$dpx</string>
-    <string name="fov_slot_estimate">%1$s: %2$d×%3$dpx · %4$s:1 %5$s</string>
+    <string name="fov_slot_estimate">Zone %1$d: %2$d×%3$dpx · %4$s:1 %5$s</string>
     <string name="fov_landscape">가로형</string>
     <string name="fov_portrait">세로형</string>
     <string name="fov_last_count"> · 마지막 조회 %1$d 창</string>
     <string name="fov_reference">참고</string>
     <string name="fov_measured">DeX</string>
-    <string name="fov_estimate_summary">%1$s %2$d×%3$dpx · 최소 계획 %4$d×%5$dpx\n가능 창 수 %6$d%7$s (폭 하한은 보수적 기준)\n캡션 그림은 겹침 / 화면 밖 이동 성공을 가정한 예상이며 실측이 아닙니다.\n</string>
+    <string name="fov_estimate_summary">%1$s %2$d×%3$dpx · 최소 계획 %4$d×%5$dpx\n가능 창 수 %6$d%7$s (폭 하한은 보수적 기준)\n</string>
+    <string name="fov_zone_count_limited">최소 창 크기 기준으로 요청한 %2$d개 중 %1$d개 영역을 사용할 수 있습니다.</string>
     <string-array name="fov_mode_labels">
         <item>가운데 비우기</item>
         <item>상단 + 가운데 비우기</item>

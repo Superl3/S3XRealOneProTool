@@ -1529,29 +1529,35 @@ class RemoteControllerOverlay(
             ellipsize=TextUtils.TruncateAt.END
         },LinearLayout.LayoutParams(-1,-2))
         if(preview!=null && !zoneMoving) {
-            // Normalized DeX work-area coordinates: preserve the actual positions, rows and
-            // reserved center. The phone map fills the available pad rather than using a fixed grid.
             val map=object: android.view.ViewGroup(context) {
-                private fun edges(i: Int,w: Int,h: Int): IntArray {
-                    val cell=preview.cells[i]
-                    return intArrayOf((cell.left*w).roundToInt(),(cell.top*h).roundToInt(),
-                        (cell.right*w).roundToInt(),(cell.bottom*h).roundToInt())
+                private fun cellBounds(index: Int, frame: DexTasks.Bounds): DexTasks.Bounds {
+                    val cell = preview.cells[index]
+                    return DexTasks.Bounds(
+                        frame.left + (cell.left * frame.width).roundToInt(),
+                        frame.top + (cell.top * frame.height).roundToInt(),
+                        frame.left + (cell.right * frame.width).roundToInt(),
+                        frame.top + (cell.bottom * frame.height).roundToInt(),
+                    )
                 }
                 override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
                     val w=View.MeasureSpec.getSize(widthMeasureSpec)
                     val h=View.MeasureSpec.getSize(heightMeasureSpec)
                     setMeasuredDimension(w,h)
+                    val frame = preview.mapFrame(w, h)
                     for(i in 0 until childCount) {
-                        val e=edges(i,w,h)
-                        getChildAt(i).measure(View.MeasureSpec.makeMeasureSpec((e[2]-e[0]-dp(2)).coerceAtLeast(0),View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec((e[3]-e[1]-dp(2)).coerceAtLeast(0),View.MeasureSpec.EXACTLY))
+                        val bounds = cellBounds(i, frame)
+                        getChildAt(i).measure(
+                            View.MeasureSpec.makeMeasureSpec((bounds.width - dp(2)).coerceAtLeast(0), View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec((bounds.height - dp(2)).coerceAtLeast(0), View.MeasureSpec.EXACTLY),
+                        )
                     }
                 }
                 override fun onLayout(changed: Boolean,l: Int,t: Int,r: Int,b: Int) {
+                    val frame = preview.mapFrame(r - l, b - t)
                     for(i in 0 until childCount) {
-                        val e=edges(i,r-l,b-t)
-                        val child=getChildAt(i)
-                        child.layout(e[0],e[1],e[0]+child.measuredWidth,e[1]+child.measuredHeight)
+                        val bounds = cellBounds(i, frame)
+                        val child = getChildAt(i)
+                        child.layout(bounds.left, bounds.top, bounds.left + child.measuredWidth, bounds.top + child.measuredHeight)
                     }
                 }
             }.apply {

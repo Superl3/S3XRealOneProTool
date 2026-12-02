@@ -15,7 +15,7 @@
     <string name="remote_settings_open">Open settings: speed, sensitivity, head compensation, FOV / DPI and Close.</string>
     <string name="remote_settings_close">Close settings</string>
     <string name="remote_action_failed">Could not run %1$s. Check the connection and try again.</string>
-    <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = FOV</string>
+    <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = Zone</string>
     <string name="remote_air_hold_hint">Hold Air + release = recenter</string>
     <string name="remote_pad_menu_hint">⋯ → settings: FOV / DPI, Close</string>
     <string name="fov_title">DeX FOV Zones</string>
@@ -47,13 +47,14 @@
     <string name="fov_tune_undo_short">Undo</string>
     <string name="fov_trial_countdown">Restores in %1$ds</string>
     <string name="fov_overlap_estimate"> · requested height up to %1$d px with overlap</string>
-    <string name="fov_slot_estimate">%1$s: %2$d×%3$d px · %4$s:1 %5$s</string>
+    <string name="fov_slot_estimate">Zone %1$d: %2$d×%3$d px · %4$s:1 %5$s</string>
     <string name="fov_landscape">landscape</string>
     <string name="fov_portrait">portrait</string>
     <string name="fov_last_count"> · last read: %1$d windows</string>
     <string name="fov_reference">Example</string>
     <string name="fov_measured">DeX</string>
-    <string name="fov_estimate_summary">%1$s %2$d×%3$d px · planning minimum %4$d×%5$d px\nCapacity %6$d%7$s (width is a conservative floor)\nPreview assumes caption overlap/clipping succeeds; it is not a device measurement.\n</string>
+    <string name="fov_estimate_summary">%1$s %2$d×%3$d px · planning minimum %4$d×%5$d px\nCapacity %6$d%7$s (width is a conservative floor)\n</string>
+    <string name="fov_zone_count_limited">%1$d of %2$d requested Zones fit the minimum window size.</string>
     <string-array name="fov_mode_labels">
         <item>Clear center</item>
         <item>Clear top and center</item>
