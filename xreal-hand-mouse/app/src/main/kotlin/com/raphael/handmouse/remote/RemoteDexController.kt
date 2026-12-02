@@ -1192,7 +1192,7 @@ class RemoteDexController(
                     (b.right-work.left).toFloat()/work.width,(b.bottom-work.top).toFloat()/work.height,
                     if(st.occupants.size>1) service.getString(R.string.zone_ambiguous)
                         else occupant?.let(::zoneLabel),
-                    occupant==source,ManualZonePlan.plan(work,minimum,z.slots,tasks,source,st.slot.cell)!=null)
+                    occupant==source,ManualZonePlan.plan(work,config,minimum,z.slots,tasks,source,st.slot.cell)!=null)
             }
             preview(RemoteZonePreview(zoneLabel(source), z.work.width.toFloat() / z.work.height, cells))
             mainHandler.postDelayed({
@@ -1207,7 +1207,7 @@ class RemoteDexController(
         val source=z.source ?: return false
         if(z.moving) return false
         if(!zoneLive(z)) { closeZone(z,service.getString(R.string.zone_unavailable)); return false }
-        val plan=ManualZonePlan.plan(z.work,z.minimum,z.slots,z.tasks,source,key) ?: return false
+        val plan=ManualZonePlan.plan(z.work,z.config,z.minimum,z.slots,z.tasks,source,key) ?: return false
         z.moving=true
         val bridge=shellBridge()
         val runner=ManualZoneTransaction(z.display.displayId,service.packageName,z.tasks,plan,fovSession,

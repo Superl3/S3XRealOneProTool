@@ -5,6 +5,7 @@ import org.junit.Test
 
 class ManualZonePlanTest {
     private val work=DexTasks.Bounds(0,0,1800,1000)
+    private val config=FovZones.Config(centerWidth=50)
     private val min=FovZones.Minimum(400,400)
     private val slots=listOf(
         FovZones.Slot("L1",DexTasks.Bounds(0,0,450,500),0,0),
@@ -13,7 +14,7 @@ class ManualZonePlanTest {
         FovZones.Slot("R2",DexTasks.Bounds(1350,500,1800,1000),2,1))
     private fun task(id:Int,b:DexTasks.Bounds)=DexTasks.Task(id,2,"app"+id+"/.Activity",b,true)
     private fun plan(tasks:List<DexTasks.Task>,source:DexTasks.Task,key:String)=
-        ManualZonePlan.plan(work,min,slots,tasks,source,key)
+        ManualZonePlan.plan(work,config,min,slots,tasks,source,key)
     @Test fun emptySlotMovesOnlySource() {
         val a=task(1,slots[0].content)
         val b=task(2,slots[1].content)
@@ -37,6 +38,18 @@ class ManualZonePlanTest {
         assertEquals("PARK_OCCUPANT",p.reason)
         assertFalse(FovZones.intersects(p.moves.first().destination,slots[0].content))
         assertEquals(2,p.moves.size)
+    }
+    @Test fun fullGridKeepsDisplacedWindowOutsideReservedCenter() {
+        val source = task(1, DexTasks.Bounds(470, 160, 1290, 850))
+        val occupants = slots.mapIndexed { index, slot -> task(index + 2, slot.content) }
+        val result = plan(listOf(source) + occupants, source, "R1")!!
+        val parking = result.moves.first().destination
+
+        assertEquals("PARK_OCCUPANT", result.reason)
+        assertTrue(min.accepts(parking))
+        assertFalse(FovZones.intersects(parking, FovZones.clearArea(work, config)))
+        assertFalse(FovZones.intersects(parking, slots[1].content))
+        assertFalse(slots.any { ManualZonePlan.belongs(parking, it.content) })
     }
     @Test fun sameZoneDoesNothing() {
         val a=task(1,slots[0].content)
