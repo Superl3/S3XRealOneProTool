@@ -1,5 +1,6 @@
 package com.raphael.handmouse.remote
 
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -11,12 +12,18 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.WindowInsets
 import android.widget.*
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.raphael.handmouse.R
 import com.raphael.handmouse.service.HandMouseAccessibilityService
 
 /** Handset-only settings. The preview is a drawing of rectangles, never a second XR scene. */
 class FovZoneSettingsActivity : AppCompatActivity() {
+    companion object {
+        const val EXTRA_SHOW_HELP = "show_zone_help"
+    }
+
+    private var helpDialog: AlertDialog? = null
     private lateinit var mode: Spinner
     private lateinit var width: EditText
     private lateinit var height: EditText
@@ -76,6 +83,10 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         body.addView(text(R.string.fov_title, 23f))
         body.addView(text(R.string.fov_remote_guide))
         body.addView(text(R.string.fov_layout_guide))
+        body.addView(Button(this).apply {
+            setText(R.string.zone_help_title)
+            setOnClickListener { showZoneHelp() }
+        })
         val jumpToTuning = Button(this).apply { setText(R.string.fov_jump_tuning) }
         body.addView(jumpToTuning)
         mode = Spinner(this).apply {
@@ -315,7 +326,34 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         refreshPreview()
     }
 
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(EXTRA_SHOW_HELP) == true || intent.getBooleanExtra(EXTRA_SHOW_HELP, false)) {
+            intent.removeExtra(EXTRA_SHOW_HELP)
+            showZoneHelp()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_SHOW_HELP, false)) {
+            intent.removeExtra(EXTRA_SHOW_HELP)
+            showZoneHelp()
+        }
+    }
+
+    private fun showZoneHelp() {
+        if (helpDialog?.isShowing == true) return
+        helpDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.zone_help_title)
+            .setMessage(R.string.zone_help_body)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(EXTRA_SHOW_HELP, helpDialog?.isShowing == true)
         outState.putInt("mode", mode.selectedItemPosition)
         outState.putString("width", width.text.toString())
         outState.putString("height", height.text.toString())

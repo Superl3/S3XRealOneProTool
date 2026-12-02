@@ -6,11 +6,15 @@
     <string name="zone_cancel_description">Cancel Zone selection</string>
     <string name="zone_loading">Finding the top DeX app…</string>
     <string name="zone_moving">Moving window and checking bounds…</string>
-    <string name="zone_target">Move: %1$s</string>
+    <string name="zone_target">Target window: %1$s</string>
+    <string name="zone_target_current">Target window: %1$s · currently in Zone %2$d</string>
+    <string name="zone_help_short">Help</string>
+    <string name="zone_help_title">How to use Zones</string>
+    <string name="zone_help_body">1. Click the window you want to move on the Aura DeX screen to bring it to the front. On the phone remote, tap Zone or hold and release Window. The picker uses the window that was in front when you opened it, regardless of pointer location. On first use, grant Shizuku access and tap Zone again.\n\n2. The current Zone is green. Numbers mark positions on the DeX screen and names show the occupying apps. Tap an empty Zone to move only the target. If the target is in Zone 1 and another window is in Zone 2, tap Zone 2 to swap the two.\n\n3. If the target is outside the map, the occupying window moves to an empty Zone. When the map is full, Eye Tools looks for a position that keeps the center clear. A Zone is unavailable when there is no safe destination or several windows occupy it.\n\nTap Cancel to leave the layout as it is. To undo placements, open the layout settings and choose Restore original window positions for this connection. Saved Zone counts and center settings apply the next time you open the picker. Saving leaves open windows in place.</string>
     <string name="zone_empty">Empty</string>
     <string name="zone_ambiguous">Multiple windows</string>
     <string name="zone_cell_description">Zone %1$d: %2$s</string>
-    <string name="zone_hint">Tap a position · occupied zones swap</string>
+    <string name="zone_hint">Tap a number to move · green marks the current Zone</string>
     <string name="zone_cancelled">Zone selection cancelled</string>
     <string name="zone_unavailable">Zone: verified Aura display or task list unavailable</string>
     <string name="zone_busy">Zone: another window or display operation is running</string>

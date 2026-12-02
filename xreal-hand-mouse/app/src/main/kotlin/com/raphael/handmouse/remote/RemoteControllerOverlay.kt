@@ -1072,7 +1072,7 @@ class RemoteControllerOverlay(
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         val railWidth = dp(railDp)
         val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
-        val rail = if (zoneMode) actionRail(zoneButton())
+        val rail = if (zoneMode) actionRail(zoneButton(), zoneHelpButton())
             else actionRail(airButton(), backButton(), maximizeWindowButton(), zoneButton())
         if (prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             rightMargin = gap
@@ -1500,15 +1500,26 @@ class RemoteControllerOverlay(
             isEnabled=!zoneMoving
         }
 
+    private fun zoneHelpButton(): View = textButton(context.getString(R.string.zone_help_short)).apply {
+        textSize = 10f
+        contentDescription = context.getString(R.string.zone_help_title)
+        isEnabled = !zoneMoving
+        releaseAction(this, contentDescription.toString(), tap = {
+            if (actions.openFovZoneSettings(showHelp = true)) toggleZonePicker()
+        })
+    }
+
     private fun zonePad(): View = LinearLayout(context).apply {
         orientation=LinearLayout.VERTICAL
         background=rounded(Color.rgb(12,14,17),16f)
         setPadding(dp(5),dp(5),dp(5),dp(5))
         val preview=zonePreview
+        val currentZone = preview?.cells?.singleOrNull { it.selected }?.index
         addView(TextView(context).apply {
             text=when {
                 zoneMoving -> context.getString(R.string.zone_moving)
                 preview==null -> context.getString(R.string.zone_loading)
+                currentZone != null -> context.getString(R.string.zone_target_current, preview.target, currentZone)
                 else -> context.getString(R.string.zone_target,preview.target)
             }
             textSize=12f
