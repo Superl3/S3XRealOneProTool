@@ -8,7 +8,9 @@
     <string name="zone_available_minimum">%1$d available · minimum window %2$d×%3$d px</string>
     <string name="zone_overlap_label">Title bar overlap</string>
     <string name="zone_overlap_pixels">Title bar overlap · %1$d px</string>
-    <string name="zone_clip_top_short">Also hide top row title bars</string>
+    <string name="zone_clip_top_short">Hide the placed window’s title bar (one at a time)</string>
+    <string name="zone_caption_hidden">Title bar hidden</string>
+    <string name="zone_caption_unavailable">Title bar hiding unverified</string>
     <string name="zone_left_middle">Between left Zones</string>
     <string name="zone_right_middle">Between right Zones</string>
     <string name="zone_clip_top_limited">DeX limited movement past the top edge. The top row was placed inside the screen.</string>

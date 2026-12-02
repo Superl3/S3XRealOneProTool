@@ -187,6 +187,7 @@ class RemoteDexController(
         val closed: ()->Unit,
     ) {
         var tasks: List<DexTasks.Task> = emptyList()
+        var source: DexTasks.Task? = null
         var plans: Map<String, ManualZonePlan.Plan> = emptyMap()
         var ready = false
         var moving = false
@@ -1017,6 +1018,24 @@ class RemoteDexController(
 
     override fun arrangeZoneWindows(): Boolean = applyFovZones(restore = false)
 
+    private fun hideZoneCaption(
+        display: DisplayBounds, density: Int, task: DexTasks.Task, active: () -> Boolean,
+        complete: (Boolean) -> Unit,
+    ) {
+        val support = android.os.Build.MODEL == "SM-S937N" && android.os.Build.VERSION.SDK_INT == 37 &&
+            density == 240 && isAuraDex(display)
+        if (!support || !active()) { complete(false); return }
+        val bridge = shellBridge()
+        ZoneCaptionHider(task, DexTasks.Bounds(0, 0, display.width, display.height),
+            command = { args, done -> bridge.runCommandIf(args, active, done) },
+            later = { ms, action -> mainHandler.postDelayed({ action() }, ms) },
+            targetOnTop = { windows.topAppRef(display)?.packageName == task.component.substringBefore('/') },
+            complete = { hidden ->
+                android.util.Log.i("DexZoneCaption", "task=${task.id} bounds=${task.bounds} hidden=$hidden")
+                complete(hidden)
+            }).run()
+    }
+
     internal fun applyFovZones(restore: Boolean): Boolean {
         val s = bounds() ?: return rejectFov("FOV: 외부 화면 없음")
         if (!isAuraDex(s)) return rejectFov("FOV: Aura 물리 DeX 화면 확인 불가")
@@ -1044,21 +1063,25 @@ class RemoteDexController(
         fun live() = windowMutationBusy && windowMutationEpoch == epoch &&
             selectionProvider() == selection && fovGeometry == geometry && isAuraDex(s) && bridge.permissionGranted &&
             fovDensity(s) == density && fovWorkArea(s) == work
+        val config = FovZonePrefs.read(service)
+        var captionTarget: DexTasks.Task? = null
         val runner = FovZoneRunner(
-            displayId = s.displayId, work = work, config = FovZonePrefs.read(service), minimum = minimum,
+            displayId = s.displayId, work = work, config = config.copy(clipTopCaption = false), minimum = minimum,
             session = fovSession, ownPackage = service.packageName,
             configuredCount = FovZonePrefs.manualCount(service),
             command = { argv, callback -> bridge.runCommandIf(argv, ::live, callback) },
             layers = { windows.fovLayers(s.displayId, it) },
             live = ::live, later = { delay, action -> mainHandler.postDelayed({ action() }, delay) },
             log = { android.util.Log.i("DexFovZones", it) },
+            onArranged = { captionTarget = it },
             onTaskCount = { count -> if (windowMutationEpoch == epoch) FovZoneUiState.update { it.copy(taskCount=count) } },
             onLearn = { learned -> if (windowMutationEpoch == epoch) {
                 val updated = FovZonePrefs.learn(service,density,learned)
                 FovZoneUiState.update { it.copy(minimum=updated) }
             } },
             complete = { message, changed ->
-                if (windowMutationEpoch == epoch) {
+                fun finish(result: String) {
+                    if (windowMutationEpoch != epoch) return
                     // Do not keep a temporary maximize target after a new verified layout/restore.
                     changed.forEach { restoreBounds.remove(s.displayId to it) }
                     windowMutationBusy = false
@@ -1067,8 +1090,17 @@ class RemoteDexController(
                         restoreBounds.clear()
                         fovGeometry = null
                     }
-                    FovZoneUiState.update { it.copy(busy=false,message=message) }
-                    Toast.makeText(service, message, Toast.LENGTH_LONG).show()
+                    FovZoneUiState.update { it.copy(busy=false,message=result) }
+                    Toast.makeText(service, result, Toast.LENGTH_LONG).show()
+                }
+                val target = captionTarget
+                if (!restore && config.clipTopCaption && target != null && live()) {
+                    hideZoneCaption(s, density, target, ::live) { hidden ->
+                        finish(message + " · " + service.getString(if (hidden) R.string.zone_caption_hidden
+                            else R.string.zone_caption_unavailable))
+                    }
+                } else {
+                    finish(message)
                 }
             },
         )
@@ -1164,6 +1196,7 @@ class RemoteDexController(
             else null
             if(source==null) { closeZone(z,service.getString(R.string.zone_no_target)); return@result }
             z.tasks=tasks
+            z.source=source
             val states=ManualZonePlan.states(z.slots,tasks)
             z.plans = states.mapNotNull { state ->
                 val key = state.slot.cell
@@ -1202,7 +1235,15 @@ class RemoteDexController(
             complete={ status,changed ->
                 val message=if(status.endsWith("BOUNDS_VERIFIED")) service.getString(R.string.zone_done,status.substringBefore(" ·"))
                     else service.getString(R.string.zone_result,status)
-                closeZone(z,message,changed)
+                val source = z.source
+                val display = bounds()
+                if (status.endsWith("BOUNDS_VERIFIED") && z.config.clipTopCaption && source != null && display != null) {
+                    val destination = plan.moves.lastOrNull { it.task.id == source.id }?.destination ?: source.bounds
+                    hideZoneCaption(display, z.density, source.copy(bounds=destination), { zoneLive(z) }) { hidden ->
+                        closeZone(z, message + " · " + service.getString(if (hidden) R.string.zone_caption_hidden
+                            else R.string.zone_caption_unavailable), changed)
+                    }
+                } else closeZone(z,message,changed)
             })
         mainHandler.postDelayed({
             if(zonePicker===z) closeZone(z,service.getString(R.string.zone_interrupted),plan.moves.map { it.task.id }.toSet())

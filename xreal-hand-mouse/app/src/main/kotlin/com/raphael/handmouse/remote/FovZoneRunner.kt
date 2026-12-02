@@ -20,6 +20,7 @@ internal class FovZoneRunner(
     private val onTaskCount: (Int)->Unit = {},
     private val onLearn: (FovZones.Minimum)->Unit = {},
     private val configuredCount: Int? = null,
+    private val onArranged: (DexTasks.Task?) -> Unit = {},
 ) {
     private val changed = linkedSetOf<Int>()
     private var finished = false
@@ -209,6 +210,7 @@ internal class FovZoneRunner(
             }
             val actual = plan.map { same(report,it.task)!! }
             val measuredLayers = layers(actual)
+            onArranged(actual.filter { it.id in measuredLayers }.maxByOrNull { measuredLayers.getValue(it.id) })
             log("FINAL layers=$measuredLayers")
             val ok = FovZones.orderVerified(plan,measuredLayers)
             val status = when {

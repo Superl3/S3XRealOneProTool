@@ -8,7 +8,9 @@
     <string name="zone_available_minimum">사용 가능 %1$d개 · 최소 창 %2$d×%3$d px</string>
     <string name="zone_overlap_label">상단바 겹침</string>
     <string name="zone_overlap_pixels">상단바 겹침 · %1$d px</string>
-    <string name="zone_clip_top_short">맨 윗줄 상단바도 가리기</string>
+    <string name="zone_clip_top_short">배치할 창의 상단바 숨기기 (한 번에 한 창)</string>
+    <string name="zone_caption_hidden">상단바 숨김 확인</string>
+    <string name="zone_caption_unavailable">상단바 숨김 미확인</string>
     <string name="zone_left_middle">왼쪽 중간</string>
     <string name="zone_right_middle">오른쪽 중간</string>
     <string name="zone_clip_top_limited">DeX가 화면 위쪽 이동을 제한해 맨 윗줄을 화면 안에 배치했습니다.</string>
