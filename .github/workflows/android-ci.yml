@@ -3,10 +3,14 @@ name: Eye Tools Android CI
 on:
   push:
     branches:
+      - main
       - experiment/aura-integrated
       - experiment/aura-hardware-control
+      - experiment/manual-dex-zone-picker
+      - experiment/aura-upstream-review-20261202
   pull_request:
     branches:
+      - main
       - experiment/aura-integrated
   workflow_dispatch:
 
