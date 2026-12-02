@@ -80,7 +80,7 @@
     <string name="btn_record_stop">Stop recording</string>
     <string name="btn_open_settings">Settings</string>
     <string name="btn_open_last_recording">Open last recording</string>
-    <string name="btn_stop_capture">Disconnect (stop capture)</string>
+    <string name="btn_stop_capture">Stop camera capture</string>
     <string name="notif_recording_title">● Recording Eye camera</string>
 
     <string name="settings_title">Settings</string>

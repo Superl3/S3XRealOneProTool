@@ -24,15 +24,14 @@ internal class CaptionMaskController(
     private val ownPackage=context.packageName
     private val handler=Handler(Looper.getMainLooper())
     private var active: DisplaySelection?=null
-    private var generation=0
+    private val query=CaptionQueryLease()
     private var prior: List<DexTasks.Bounds>?=null
     private var strength=0f
-    private var pending=false
     private val tick=Runnable { sample() }
     private val expire=Runnable { clear() }
 
-    fun clear() { prior=null; handler.removeCallbacks(expire); overlay.setCaptionMask(emptyList(),0f) }
-    fun stop() { generation++; active=null; pending=false; handler.removeCallbacks(tick); clear() }
+    fun clear() { query.invalidate(); prior=null; handler.removeCallbacks(expire); overlay.setCaptionMask(emptyList(),0f) }
+    fun stop() { active=null; handler.removeCallbacks(tick); clear() }
     fun refresh() {
         val s=selection()
         val alpha=CaptionMaskPolicy.alpha(prefs.getString(CaptionMaskPolicy.KEY,"off"))
@@ -48,21 +47,19 @@ internal class CaptionMaskController(
         if(busy()) { clear(); later(); return }
         val b=bridge()
         if(!b.permissionGranted) { clear(); later(); return }
-        if(pending) return
-        pending=true
-        val g=++generation
+        val ticket=query.begin(b) ?: run { later(); return }
         handler.postDelayed({
-            if(g==generation && pending) { generation++; pending=false; clear(); later() }
+            if(query.isCurrent(ticket) && ticket.valid) { clear(); later() }
         },5000L)
-        b.runCommand(CaptionMaskPolicy.COMMAND) { code,output ->
-            if(g!=generation) return@runCommand
-            pending=false
+        b.runCommandIf(CaptionMaskPolicy.COMMAND,
+            { ticket.valid && active==s && selection()==s && !busy() && b.permissionGranted }) callback@ { code,output ->
+            if(!query.finish(ticket)) { later(); return@callback }
             try {
-                if(code!=0 || selection()!=s || busy() || !b.permissionGranted) { clear(); return@runCommand }
+                if(code!=0 || selection()!=s || busy() || !b.permissionGranted) { clear(); return@callback }
                 val parts=output.split(CaptionMaskPolicy.MARKER,limit=2)
-                if(parts.size!=2) { clear(); return@runCommand }
+                if(parts.size!=2) { clear(); return@callback }
                 val report=DexTasks.snapshot(parts[0])
-                if(!report.completeFor(s.displayId)) { clear(); return@runCommand }
+                if(!report.completeFor(s.displayId)) { clear(); return@callback }
                 val tasks=report.tasks.filter { t ->
                     val p=t.component.substringBefore('/')
                     t.displayId==s.displayId && t.visible && t.bounds.width>0 && t.bounds.height>0 &&
@@ -71,7 +68,7 @@ internal class CaptionMaskController(
                 val frames=CaptionMaskPolicy.frames(parts[1],s.displayId)
                 val layers=getLayers(s.displayId,tasks)
                 val blockers=getBlockers(s.displayId,tasks,layers,frames)
-                if(blockers==null) { clear(); return@runCommand }
+                if(blockers==null) { clear(); return@callback }
                 val regions=CaptionMaskPolicy.regions(DexTasks.Bounds(0,0,s.width,s.height),tasks,frames,layers,blockers)
                 if(regions!=prior) {
                     overlay.setCaptionMask(emptyList(),0f)

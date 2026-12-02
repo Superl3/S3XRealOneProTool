@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dex_tune_idle">Read status or choose a preset</string>
+    <string name="dex_tune_none">none</string>
+    <string name="dex_tune_recovery">Recovery command (replace the final placeholder with the current Aura display ID): %1$s</string>
+    <string name="dex_tune_saved_recovery">Saved recovery instructions. Read the current status before changing settings.</string>
+    <string name="dex_tune_snapshot">wm base %1$s / override %2$s · DPI %3$d / override %4$s</string>
+    <string name="dex_tune_busy">Another display trial or window action is still running.</string>
+    <string name="dex_tune_no_target">A direct Aura DeX connection could not be verified.</string>
+    <string name="dex_tune_no_permission">Shizuku permission is needed.</string>
+    <string name="dex_tune_reading">Reading the current resolution and DPI…</string>
+    <string name="dex_tune_read_failed">Could not read the exact wm state. No setting was changed.</string>
+    <string name="dex_tune_current">Current display state</string>
+    <string name="dex_tune_saving">Saving the previous override before changing it…</string>
+    <string name="dex_tune_before_unknown">The previous override is unknown. Nothing was changed.</string>
+    <string name="dex_tune_already_set">This setting is already applied.</string>
+    <string name="dex_tune_save_failed">Could not save the previous value. Nothing was changed.</string>
+    <string name="dex_tune_confirm">Keep within %1$d seconds. Otherwise the previous value will be restored.</string>
+    <string name="dex_tune_command_error">The command reported an error but the override was observed. Restoring…</string>
+    <string name="dex_tune_not_applied">The requested override was not applied. The previous value is still active.</string>
+    <string name="dex_tune_mismatch">The observed value differs from the request. Read the status and recover before another trial.</string>
+    <string name="dex_tune_kept">Kept. The previous value can still be restored during this connection.</string>
+    <string name="dex_tune_nothing_to_undo">There is no trial to restore in this connection.</string>
+    <string name="dex_tune_restoring">Verifying and restoring the previous override…</string>
+    <string name="dex_tune_restore_read_failed">Could not verify the current value before restoring. Recovery instructions are retained.</string>
+    <string name="dex_tune_original_verified">The previous value is already active.</string>
+    <string name="dex_tune_external_change">Another setting is active. Automatic restoration stopped to preserve it.</string>
+    <string name="dex_tune_restored">The previous override was restored and verified.</string>
+    <string name="dex_tune_restore_unverified">Restoration could not be verified. Check the saved recovery command.</string>
+    <string name="dex_tune_disconnected">Connection ended. Saved recovery instructions remain available.</string>
+    <string name="dex_tune_connection_changed">The connection or permission changed. Automatic restoration stopped.</string>
+    <string name="dex_tune_timeout">The shell response timed out. Waiting for the outstanding command to finish; recovery instructions are retained.</string>
+    <string name="dex_tune_timeout_finished">The timed-out command has finished. Read the current status before restoring.</string>
+    <string name="dex_tune_error">The trial could not be verified. Check the current status and recovery instructions.</string>
+    <string name="dex_tune_expired_waiting">Confirmation expired. Restoration will start after the current input ends.</string>
+    <string name="dex_tune_recovery_first">Resolve the previous trial first: read status, then restore. Its recovery value has been preserved.</string>
+    <string name="dex_tune_preset_size_reset">Reset DeX resolution override</string>
+    <string name="dex_tune_preset_1200">1920×1200 logical resolution (experimental)</string>
+    <string name="dex_tune_preset_200">Readability · DPI 200</string>
+    <string name="dex_tune_preset_180">Balanced · DPI 180</string>
+    <string name="dex_tune_preset_176">Multitasking · DPI 176</string>
+    <string name="dex_tune_preset_172">Multitasking · DPI 172</string>
+    <string name="dex_tune_preset_160">High density · DPI 160</string>
+    <string name="dex_tune_preset_dpi_reset">Reset DPI override</string>
+    <string name="dex_tune_previous_recovery">Recovery notes from previous connections or app restarts. Compare them with the current status and use only the instruction you need; these are not a sequence to run.</string>
+</resources>

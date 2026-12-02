@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Checkout exact revision
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -57,10 +60,25 @@ jobs:
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         run: bash ./gradlew --no-daemon --stacktrace assembleDebug
       - name: Record revision and APK checksum
+        id: revision
         if: ${{ !cancelled() }}
         run: |
           mkdir -p ci-evidence
           git rev-parse HEAD > ci-evidence/commit.txt
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import glob, json, xml.etree.ElementTree as ET
+          reports = glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          totals = dict(tests=0, failures=0, errors=0, skipped=0)
+          for path in reports:
+              suite = ET.parse(path).getroot()
+              for name in totals:
+                  totals[name] += int(suite.get(name, '0'))
+          evidence = dict(report_files=len(reports), **totals)
+          with open('ci-evidence/tests.json', 'w') as out:
+              json.dump(evidence, out, indent=2)
+          print('UNIT_TEST_TOTALS', json.dumps(evidence))
+          PY
           if compgen -G "app/build/outputs/apk/debug/*.apk" > /dev/null; then
             sha256sum app/build/outputs/apk/debug/*.apk > ci-evidence/sha256.txt
           fi
@@ -77,7 +95,7 @@ jobs:
         if: ${{ success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: eye-tools-debug-${{ github.sha }}
+          name: eye-tools-debug-${{ steps.revision.outputs.sha }}
           path: |
             xreal-hand-mouse/app/build/outputs/apk/debug/*.apk
             xreal-hand-mouse/ci-evidence/

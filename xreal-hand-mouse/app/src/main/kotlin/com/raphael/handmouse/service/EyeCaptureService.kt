@@ -29,6 +29,7 @@ import com.google.mediapipe.framework.image.MPImage
 import com.raphael.handmouse.BuildConfig
 import com.raphael.handmouse.MainActivity
 import com.raphael.handmouse.R
+import com.raphael.handmouse.capture.AuraCameraPolicy
 import com.raphael.handmouse.capture.GlassesConnection
 import com.raphael.handmouse.capture.UsbPermissionRequests
 import com.raphael.handmouse.capture.HevcDecoder
@@ -128,8 +129,9 @@ import java.util.concurrent.TimeUnit
  * A Tarefa 2 adquiria o `PARTIAL_WAKE_LOCK` com um teto de 30min e um comentário dizendo
  * "renovado enquanto o serviço estiver vivo" — SEM nenhum código de renovação por trás (mentira
  * inofensiva, mas mentira). Decisão desta tarefa (documentada aqui conforme pedido pelo brief):
- * adquirir SEM timeout (`acquire()`, sem argumento) e garantir a liberação estruturada em
- * [onDestroy] (via [releaseWakeLock]) — mais simples que implementar renovação real (que exigiria
+ * adquirir SEM timeout (`acquire()`, sem argumento) durante o pipeline e garantir a liberação
+ * em [stopPipeline] e [onDestroy] (via [releaseWakeLock]). Um serviço ocioso após desconexão,
+ * durante backoff, ou sem interface de câmera Aura não mantém a CPU acordada. Mais simples que renovação (que exigiria
  * um handler dedicado só pra isso, checando `isHeld`/expiração antes de cada re-acquire) e
  * aceitável aqui: se o processo morrer sem chamar [onDestroy] (kill duro do SO), o wakelock do
  * kernel morre junto — é ligado ao processo/uid que o detém, não "vaza" ligado pra sempre.
@@ -451,7 +453,9 @@ class EyeCaptureService : Service() {
         fun onTrackingError(message: String)
     }
 
-    var state: PipelineState = PipelineState.IDLE
+    @Volatile var state: PipelineState = PipelineState.IDLE
+        private set
+    @Volatile var stateMessage: String = ""
         private set
 
     /** Gate do preview de debug (2026-07-23, 3ª rodada): [decoderFrameListener] criava um
@@ -669,7 +673,7 @@ class EyeCaptureService : Service() {
     // lido na thread de controle (onStreamStalled decide soft vs full restart por ele).
     private var streamRestartAttempts = 0
     @Volatile private var failedRecoveryCycles = 0
-    private var waitingForUsbReattach = false
+    @Volatile private var waitingForUsbReattach = false
     @Volatile
     private var framesSinceStreamStart = 0
 
@@ -901,6 +905,10 @@ class EyeCaptureService : Service() {
                 val dev = usb.deviceList.values.firstOrNull {
                     it.vendorId == GlassesConnection.XREAL_VID
                 } ?: run { Log.w(TAG, "KOTLIN: óculos não encontrados"); return@post }
+                if (!AuraCameraPolicy.permitsLegacyCameraControl(dev.vendorId, dev.productId)) {
+                    Log.w(TAG, "KOTLIN: legacy USB camera configuration is not verified for this device; no command sent")
+                    return@post
+                }
                 if (!usb.hasPermission(dev)) { Log.w(TAG, "KOTLIN: sem permissão USB"); return@post }
                 val found = GlassesTransport.find(dev)
                     ?: run { Log.w(TAG, "KOTLIN: interface de controle (ep 0x01/0x81) não encontrada"); return@post }
@@ -1038,7 +1046,6 @@ class EyeCaptureService : Service() {
         }
         if (!foregroundStarted) maybeAutoRecord() // first start of this service = a new connection
         foregroundStarted = true
-        acquireWakeLock()
         thermalMonitor.start()
         controlHandler.post { startPipeline() } // orquestração fora da main — ver controlThread
         return START_STICKY
@@ -1079,7 +1086,8 @@ class EyeCaptureService : Service() {
         instance = null
         // The Activity only hears transitions; without this it kept showing the last live state.
         state = PipelineState.IDLE
-        handler.post { stateListener?.onStateChanged(PipelineState.IDLE, getString(R.string.conn_capture_stopped)) }
+        stateMessage = getString(R.string.conn_capture_stopped)
+        handler.post { stateListener?.onStateChanged(PipelineState.IDLE, stateMessage) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -1150,6 +1158,25 @@ class EyeCaptureService : Service() {
             Log.d(TAG, "startPipeline: pipeline já ativo — ignorando chamada duplicada")
             return
         }
+        // Direct Aura commonly exposes display/network interfaces but no UVC camera. Discover
+        // that from the current enumeration before allocating the tracker, IMU, buffers or a
+        // capture wake lock. Repeating camera initialization cannot change this descriptor.
+        val aura = getSystemService(UsbManager::class.java).deviceList.values.singleOrNull {
+            AuraCameraPolicy.isAura(it.vendorId, it.productId)
+        }
+        if (aura != null && (0 until aura.interfaceCount).none {
+                val intf = aura.getInterface(it)
+                intf.interfaceClass == 14 && intf.interfaceSubclass == 2
+            }) {
+            waitingForUsbReattach = true
+            controlHandler.removeCallbacks(streamRestartRunnable)
+            controlHandler.removeCallbacks(findCameraRunnable)
+            stopRecording()
+            releaseWakeLock()
+            setState(PipelineState.ERROR, getString(R.string.aura_direct_camera_unavailable))
+            return
+        }
+        acquireWakeLock()
         pipelineActive = true
         cameraScanAttempts = 0
         framesSinceStreamStart = 0
@@ -1251,6 +1278,7 @@ class EyeCaptureService : Service() {
         applyLandmarkLogPreference() // pipelineActive=false → closes the log
         applyDatasetPreference()
         applyImuState() // → IMU link closed
+        releaseWakeLock()
     }
 
     /** Ver Javadoc da classe ("Fence contra corrida", achado I1). Bloqueia a thread chamadora
@@ -1274,9 +1302,13 @@ class EyeCaptureService : Service() {
     }
 
     private fun setState(newState: PipelineState, message: String) {
+        stateMessage = message
         state = newState
         Log.d(TAG, "[$newState] $message")
-        handler.post { stateListener?.onStateChanged(newState, message) }
+        handler.post {
+            stateListener?.onStateChanged(newState, message)
+            refreshNotification()
+        }
     }
 
     private fun log(message: String) {
@@ -1547,6 +1579,10 @@ class EyeCaptureService : Service() {
      * (HEVC by default) if needed; the recorder begins at the next keyframe. */
     fun startRecording() {
         if (recorder.isRecording) return
+        if (waitingForUsbReattach && state == PipelineState.ERROR) {
+            log(getString(R.string.notif_capture_needs_attention))
+            return
+        }
         val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (prefs.recordAudio && !micGranted) log("Microphone permission missing — recording without audio")
@@ -1863,15 +1899,17 @@ class EyeCaptureService : Service() {
         }
     }
 
+    @Synchronized
     private fun acquireWakeLock() {
         if (wakeLock != null) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$TAG:capture").apply {
             setReferenceCounted(false)
-            acquire() // sem timeout — decisão documentada no Javadoc da classe ("Wakelock", T5)
+            acquire() // Held only for a running pipeline; stopPipeline releases during idle/backoff.
         }
     }
 
+    @Synchronized
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -1915,22 +1953,28 @@ class EyeCaptureService : Service() {
     private val recordStopIntent by lazy { actionIntent(EyeAction.RECORD_STOP, 14) }
     private val photoIntent by lazy { actionIntent(EyeAction.PHOTO, 13) }
     private val trackingIntent by lazy { actionIntent(EyeAction.TRACKING_TOGGLE, 12) }
+    private val captureStopIntent by lazy { actionIntent(EyeAction.CAPTURE_STOP, 15) }
 
     private fun buildNotification(): Notification {
         val st = if (::recorder.isInitialized) recorderStatus else EyeRecorder.Status()
         val recording = st.recording
+        val needsAttention = state == PipelineState.ERROR && !recording
         val builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setContentTitle(getString(if (recording) R.string.notif_recording_title else R.string.app_name))
             .setContentText(
                 if (recording) android.text.format.Formatter.formatShortFileSize(this, st.sessionBytes)
-                else getString(R.string.notif_capture_text),
+                else getString(if (needsAttention) R.string.notif_capture_needs_attention else R.string.notif_capture_text),
             )
             .setSmallIcon(if (recording) android.R.drawable.presence_video_online else android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .setSubText(lastPhotoText)
-            .addAction(
+        if (needsAttention) {
+            builder.addAction(android.R.drawable.ic_menu_view, getString(R.string.notif_capture_open_app), openAppIntent)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.notif_capture_stop_only), captureStopIntent)
+        } else {
+            builder.addAction(
                 if (recording) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 getString(if (recording) R.string.btn_record_stop else R.string.btn_record_start),
                 if (recording) recordStopIntent else recordStartIntent,
@@ -1941,6 +1985,7 @@ class EyeCaptureService : Service() {
                 getString(if (trackingEnabled) R.string.notif_tracking_off else R.string.notif_tracking_on),
                 trackingIntent,
             )
+        }
         if (recording) {
             // elapsed time drawn by the system — no re-post every second
             val startedWallMs = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - st.sessionStartElapsedMs)

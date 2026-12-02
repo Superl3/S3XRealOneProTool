@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aura_direct_camera_unavailable">Aura는 연결되어 있지만 현재 USB 연결에 카메라 인터페이스가 없습니다. 카메라 촬영과 손 추적은 사용할 수 없습니다. DeX 터치패드와 에어 마우스는 계속 사용할 수 있습니다. 카메라 초기화를 중단했습니다. USB 카메라 인터페이스가 제공된 뒤 다시 시도하세요.</string>
+    <string name="camera_usb_model_unsupported">이 USB 모델에서는 카메라 활성화 방법이 검증되지 않았습니다. USB 구성을 변경하지 않았습니다.</string>
+    <string name="notif_capture_needs_attention">캡처 상태를 확인해 주세요. Eye Tools에서 원인을 볼 수 있습니다.</string>
+    <string name="notif_capture_open_app">Eye Tools 열기</string>
+    <string name="notif_capture_stop_only">카메라 캡처 중지</string>
+</resources>

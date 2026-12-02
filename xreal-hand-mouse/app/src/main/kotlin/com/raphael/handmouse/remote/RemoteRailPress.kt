@@ -16,8 +16,11 @@ internal class RemoteRailPress(private val slop: Float) {
         if (kotlin.math.abs(x-startX)+kotlin.math.abs(y-startY)>slop) moved = true
         press.move(x,y)
     }
-    fun tick(at: Long) {
-        if (press.tick(at)==PressClassifier.Outcome.LONG) armed = true
+    /** True once when a hold is armed, so the UI can signal that lifting will commit it. */
+    fun tick(at: Long): Boolean {
+        if (press.tick(at)!=PressClassifier.Outcome.LONG) return false
+        armed = true
+        return true
     }
     fun up(at: Long,x: Float,y: Float): PressClassifier.Outcome {
         move(x,y)

@@ -144,6 +144,10 @@ class HandMouseAccessibilityService : AccessibilityService() {
     internal fun keepDexTune() { if (::remoteController.isInitialized) remoteController.keepDexTune() }
     internal fun undoDexTune() { if (::remoteController.isInitialized) remoteController.undoDexTune() }
     internal fun showDexTuneRecovery() { if (::remoteController.isInitialized) remoteController.showDexTuneRecovery() }
+    internal fun showDexRemote(): Boolean =
+        ::remoteController.isInitialized && remoteController.showRemote()
+    internal fun showFovSettings(): Boolean =
+        ::remoteController.isInitialized && remoteController.openFovZoneSettings()
     private var voiceController: VoiceCommandController? = null
 
     /** Eye Tools fork: keeps the sound on earphones when the glasses are plugged in (spec J, item 5). */
@@ -472,7 +476,7 @@ class HandMouseAccessibilityService : AccessibilityService() {
             // The physical output and work area may change without changing its ID.
             if (com.raphael.handmouse.fx.FxPrefs.auraConnected(this)) {
                 windowReadability?.refresh()
-                if (::remoteController.isInitialized) remoteController.refreshCaptionMask()
+                if (::remoteController.isInitialized) remoteController.refreshDisplayContext()
             }
             return
         }

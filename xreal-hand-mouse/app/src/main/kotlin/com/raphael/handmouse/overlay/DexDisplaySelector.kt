@@ -62,10 +62,15 @@ object DexDisplaySelector {
             .sortedWith(compareByDescending<CategorizedDisplay> { it.isDesktop }.thenByDescending { isPhysicalExternal(it) })
             .firstOrNull()
 
-    private fun eligible(display: CategorizedDisplay, selfUid: Int): Boolean = when (display.kind) {
-        DisplayKind.VIRTUAL -> display.ownerUid != null && display.ownerUid == selfUid
-        DisplayKind.UNKNOWN -> display.hasProductInfo
-        else -> true
+    private fun eligible(display: CategorizedDisplay, selfUid: Int): Boolean {
+        // Desktop mode can also tag a phone/internal screen. It must never become the remote's
+        // target after the cable is removed, even when Samsung reports a desktop category for it.
+        if (display.displayId <= 0 || display.kind == DisplayKind.INTERNAL) return false
+        return when (display.kind) {
+            DisplayKind.VIRTUAL -> display.ownerUid != null && display.ownerUid == selfUid
+            DisplayKind.UNKNOWN -> display.hasProductInfo
+            else -> true
+        }
     }
 
     /** The public product info first; the hidden type covers an external display without EDID. */

@@ -241,8 +241,12 @@ class GlassesConnection(private val context: Context) {
             listener?.onLog("Aura USB 3318:043A: VideoStreaming exposed=$exposed; skipping One Pro HID writes")
             if (gen == activationGen.get()) {
                 if (exposed) listener?.onCameraEnabled()
-                else listener?.onError("Aura USB camera is not exposed. Open Eye Tools on the Android XR puck and tap Connect. No USB configuration changed.")
+                else listener?.onError(context.getString(R.string.aura_direct_camera_unavailable))
             }
+            return
+        }
+        if (!AuraCameraPolicy.permitsLegacyCameraControl(dev.vendorId, dev.productId)) {
+            if (gen == activationGen.get()) listener?.onError(context.getString(R.string.camera_usb_model_unsupported))
             return
         }
         val found = GlassesTransport.find(dev) ?: throw IllegalStateException("interface de controle não encontrada")
@@ -313,7 +317,9 @@ class GlassesConnection(private val context: Context) {
 
     /** GetCameraStatus best-effort: conexão NOVA, re-lookup do device, só loga. */
     private fun bestEffortCameraStatus() {
-        val dev = usbManager.deviceList.values.firstOrNull { it.vendorId == XREAL_VID } ?: return
+        val dev = usbManager.deviceList.values.singleOrNull {
+            AuraCameraPolicy.permitsLegacyCameraControl(it.vendorId, it.productId)
+        } ?: return
         if (!usbManager.hasPermission(dev)) { listener?.onLog("Status: USB permission pending after re-enumeration"); return }
         val found = GlassesTransport.find(dev) ?: return
         val conn = usbManager.openDevice(dev) ?: return

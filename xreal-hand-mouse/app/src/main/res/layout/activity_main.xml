@@ -70,7 +70,7 @@
                         android:ellipsize="end"
                         android:textSize="12sp"
                         android:textColor="@color/hm_text_primary"
-                        android:text="@string/status_idle" />
+                        android:text="@string/native_camera_idle" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -92,6 +92,67 @@
             android:textSize="12sp"
             android:textColor="@color/hm_warning"
             android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/captureStatusDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textSize="13sp"
+            android:textColor="@color/hm_warning"
+            android:visibility="gone" />
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            app:cardBackgroundColor="@color/hm_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/hm_stroke"
+            app:strokeWidth="1dp"
+            app:contentPadding="16dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView
+                    style="@style/Hm.Eyebrow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/native_dex_title" />
+                <TextView
+                    android:id="@+id/nativeDexStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/hm_text_primary"
+                    android:textSize="15sp"
+                    android:text="@string/native_dex_waiting"
+                    android:accessibilityLiveRegion="polite" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/hm_text_secondary"
+                    android:textSize="13sp"
+                    android:text="@string/native_dex_optional_camera" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnNativeRemote"
+                    style="@style/Hm.Button.Filled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="48dp"
+                    android:text="@string/native_dex_open_remote" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnNativeFov"
+                    style="@style/Hm.Button.Outlined"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/native_dex_open_fov" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <!-- ===================== EYE RECORDER (Eye Tools fork) ===================== -->
         <LinearLayout

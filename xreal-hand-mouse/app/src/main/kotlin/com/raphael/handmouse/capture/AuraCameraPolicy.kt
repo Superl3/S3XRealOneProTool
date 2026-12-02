@@ -6,6 +6,9 @@ import kotlin.math.abs
 object AuraCameraPolicy {
     fun isAura(vid: Int, pid: Int) = vid == 0x3318 && pid == 0x043A
 
+    /** The legacy HID USB-configuration sequence is verified only for Gina, never for Aura. */
+    fun permitsLegacyCameraControl(vid: Int, pid: Int) = vid == 0x3318 && pid == 0x0436
+
     fun isPuck(manufacturer: String, model: String): Boolean =
         manufacturer.equals("Google", ignoreCase = true) &&
             (model.equals("Aura", ignoreCase = true) || model.equals("Android XR Puck", ignoreCase = true))

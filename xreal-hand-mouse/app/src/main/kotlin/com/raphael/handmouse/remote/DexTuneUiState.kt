@@ -1,8 +1,8 @@
 package com.raphael.handmouse.remote
 
 internal object DexTuneUiState {
-    data class State(val message:String="상태 조회 또는 프리셋 선택",val busy:Boolean=false,
-                     val confirming:Boolean=false,val canUndo:Boolean=false)
+    data class State(val message:String="",val busy:Boolean=false,
+                     val confirming:Boolean=false,val canUndo:Boolean=false,val secondsRemaining:Int?=null)
     var value=State()
         private set
     private val listeners=linkedSetOf<(State)->Unit>()

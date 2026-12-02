@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_dex_title">DeX remote</string>
+    <string name="native_dex_guide_title">DeX remote controls</string>
+    <string name="native_dex_caption_mask_title">Mask exposed DeX captions (experimental)</string>
+    <string name="native_dex_optional_camera">Use the touchpad and air mouse without starting camera capture. Window layouts and display tuning require Shizuku.</string>
+    <string name="native_dex_waiting">Connect Aura by USB-C and start Samsung DeX.</string>
+    <string name="native_dex_accessibility_needed">DeX found · enable Eye Tools accessibility to control it.</string>
+    <string name="native_dex_overlay_needed">DeX found · allow the phone remote to appear over other apps.</string>
+    <string name="native_dex_ready">Remote ready · Shizuku permission granted</string>
+    <string name="native_dex_ready_basic">Remote ready · Shizuku needed for window layouts and display tuning</string>
+    <string name="native_dex_enable_accessibility">Enable remote control</string>
+    <string name="native_dex_allow_overlay">Allow phone remote</string>
+    <string name="native_dex_open_remote">Open remote</string>
+    <string name="native_dex_open_fov">Window layout · DPI / resolution</string>
+    <string name="native_dex_open_failed">The remote is not ready yet. Check the DeX connection and permissions, then retry.</string>
+    <string name="native_dex_display_details">%1$s · physical output %2$d × %3$d @ %4$.0f Hz</string>
+    <string name="native_camera_state">Camera: %1$s</string>
+    <string name="native_camera_idle">Camera: idle</string>
+    <string name="dex_geometry_changed">DeX size, DPI or work area changed. Read the current layout before applying again.</string>
+    <string name="dex_window_command_timeout">Window control timed out. Check the window before trying again.</string>
+</resources>
