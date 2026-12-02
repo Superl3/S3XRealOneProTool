@@ -288,6 +288,11 @@ class RemoteShellBridge(
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
 
+    internal fun requestPermission(): Boolean =
+        runCatching { startBinding() == null }
+            .onFailure { Log.w(TAG, "Shizuku permission request failed", it) }
+            .getOrDefault(false)
+
     /** Shizuku 13 may not deliver a new binder to a process already running when its server
      * starts. Do not claim that permission denial and a missing binder are the same. */
     internal fun permissionHint(): String =

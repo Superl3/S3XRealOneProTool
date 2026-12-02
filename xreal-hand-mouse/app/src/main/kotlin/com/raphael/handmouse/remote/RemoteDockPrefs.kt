@@ -160,13 +160,6 @@ class RemoteDockPrefs(context: Context) {
         get() = raw.getBoolean(KEY_SYSTEM_CURSOR, false)
         set(value) { raw.edit().putBoolean(KEY_SYSTEM_CURSOR, value).apply() }
 
-    /**
-     * Hide auxiliary pad controls while enlarged. Air mouse and all primary rail actions stay.
-     */
-    var hidePadButtonsEnlarged: Boolean
-        get() = raw.getBoolean(KEY_HIDE_PAD_BUTTONS_ENLARGED, false)
-        set(value) { raw.edit().putBoolean(KEY_HIDE_PAD_BUTTONS_ENLARGED, value).apply() }
-
     companion object {
         const val SLOT_COUNT = 4
         const val EXTRA_SLOT = "remote_slot"
@@ -186,7 +179,6 @@ class RemoteDockPrefs(context: Context) {
 
         /** Set once [migrateSystemCursorOff] has run. */
         private const val KEY_SYSTEM_CURSOR_OFF_MIGRATED = "system_cursor_off_migrated"
-        private const val KEY_HIDE_PAD_BUTTONS_ENLARGED = "hide_pad_buttons_enlarged"
         private const val KEY_PANEL_HOLD = "panel_hold"
         private val OLD_POINTER_SPEEDS = floatArrayOf(0.85f, 1.15f, 1.55f, 2.0f)
 

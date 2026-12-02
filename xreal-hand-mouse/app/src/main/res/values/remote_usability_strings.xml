@@ -5,6 +5,13 @@
     <string name="remote_action_window">Window</string>
     <string name="remote_action_close">Close</string>
     <string name="remote_action_fov">FOV / DPI</string>
+    <string name="remote_action_zones">Zone layout</string>
+    <string name="remote_action_display_settings">Resolution / DPI</string>
+    <string name="remote_quick_touchpad_speed">Touchpad speed</string>
+    <string name="remote_quick_air_sensitivity">Air sensitivity</string>
+    <string name="remote_quick_head_compensation">Head compensation</string>
+    <string name="remote_settings_label">Settings</string>
+    <string name="remote_rotate_description">Rotate the touchpad</string>
     <string name="remote_air_on_description">Air mouse on. Tap to turn off; hold then release to recenter the cursor.</string>
     <string name="remote_air_off_description">Air mouse off. Tap to turn on; hold then release to recenter the cursor.</string>
     <string name="remote_back_description">Tap: DeX Back. Hold then release: DeX Home.</string>
@@ -15,13 +22,12 @@
     <string name="remote_settings_open">Open settings: speed, sensitivity, head compensation, FOV / DPI and Close.</string>
     <string name="remote_settings_close">Close settings</string>
     <string name="remote_action_failed">Could not run %1$s. Check the connection and try again.</string>
-    <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = FOV</string>
+    <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = Zone</string>
     <string name="remote_air_hold_hint">Hold Air + release = recenter</string>
-    <string name="remote_pad_menu_hint">⋯ → settings: FOV / DPI, Close</string>
+    <string name="remote_pad_menu_hint">Hold Zone to arrange open windows</string>
     <string name="fov_title">DeX FOV Zones</string>
-    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold to choose Zone\nZone: select a position for the top app\n⋯ → settings: FOV / DPI, hold Close to close a window\nCorner arrows: resize the phone touchpad</string>
+    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold to choose Zone\nZone: select a position for the top app\nDeX: open Zone layout and Resolution / DPI\nCorner arrows: resize the phone touchpad</string>
     <string name="fov_layout_guide">Save a fixed Zone layout around a clear center. Pick individual windows from the phone remote. The layout does not change with the number of open apps. Minimum window sizes may reduce the available slots.</string>
-    <string name="fov_jump_tuning">Jump to resolution / DPI</string>
     <string name="fov_mode_label">Clear center layout</string>
     <string name="fov_number_range">Enter %1$d–%2$d</string>
     <string name="fov_center_width">Clear center width (%)</string>
@@ -41,19 +47,21 @@
     <string name="fov_tuning_guide">Only the directly connected Aura display is changed. Try one override at a time and confirm on this phone. 1200p is a logical size, not proof of a physical output mode. A disconnect, process exit or lost permission can prevent automatic recovery.</string>
     <string name="fov_tune_read">Read current output and overrides</string>
     <string name="fov_tune_try">Try selected preset for 15 seconds</string>
+    <string name="fov_tune_try_1200">Try 1920×1200 logical size for 15 seconds</string>
     <string name="fov_tune_keep">Keep change</string>
     <string name="fov_tune_undo">Restore previous value</string>
     <string name="fov_tune_keep_short">Keep</string>
     <string name="fov_tune_undo_short">Undo</string>
     <string name="fov_trial_countdown">Restores in %1$ds</string>
     <string name="fov_overlap_estimate"> · requested height up to %1$d px with overlap</string>
-    <string name="fov_slot_estimate">%1$s: %2$d×%3$d px · %4$s:1 %5$s</string>
+    <string name="fov_slot_estimate">Zone %1$d: %2$d×%3$d px · %4$s:1 %5$s</string>
     <string name="fov_landscape">landscape</string>
     <string name="fov_portrait">portrait</string>
     <string name="fov_last_count"> · last read: %1$d windows</string>
     <string name="fov_reference">Example</string>
     <string name="fov_measured">DeX</string>
-    <string name="fov_estimate_summary">%1$s %2$d×%3$d px · planning minimum %4$d×%5$d px\nCapacity %6$d%7$s (width is a conservative floor)\nPreview assumes caption overlap/clipping succeeds; it is not a device measurement.\n</string>
+    <string name="fov_estimate_summary">%1$s %2$d×%3$d px · planning minimum %4$d×%5$d px\nCapacity %6$d%7$s (width is a conservative floor)\n</string>
+    <string name="fov_zone_count_limited">%1$d of %2$d requested Zones fit the minimum window size.</string>
     <string-array name="fov_mode_labels">
         <item>Clear center</item>
         <item>Clear top and center</item>

@@ -7,6 +7,7 @@ class ManualZoneTransactionTest {
     private val a=DexTasks.Task(1,2,"app.a/.A",DexTasks.Bounds(0,0,500,500),true)
     private val b=DexTasks.Task(2,2,"app.b/.B",DexTasks.Bounds(1000,0,1500,500),true)
     private val plan=ManualZonePlan.Plan(listOf(ManualZonePlan.Move(b,a.bounds),ManualZonePlan.Move(a,b.bounds)),"SWAP")
+    private var reads = 0
     private fun execute(failSource:Boolean=false,changed:Boolean=false): Pair<String,Map<Int,DexTasks.Task>> {
         val state=linkedMapOf(a.id to a,b.id to b)
         if(changed) state[a.id]=a.copy(bounds=a.bounds.copy(right=510))
@@ -15,6 +16,7 @@ class ManualZoneTransactionTest {
             command={ args,cb ->
                 val cmd=args.last()
                 if(cmd=="am stack list") {
+                    reads++
                     val dump="RootTask id=1 displayId=2\n"+state.values.joinToString("\n") {
                         val x=it.bounds
                         "taskId="+it.id+": "+it.component+" bounds=["+x.left+","+x.top+"]["+x.right+","+x.bottom+"] visible=true"
@@ -40,6 +42,7 @@ class ManualZoneTransactionTest {
         assertTrue(status.endsWith("BOUNDS_VERIFIED"))
         assertEquals(b.bounds,state[1]?.bounds)
         assertEquals(a.bounds,state[2]?.bounds)
+        assertEquals(3, reads)
     }
     @Test fun secondFailureRestoresFirstWindow() {
         val (status,state)=execute(failSource=true)

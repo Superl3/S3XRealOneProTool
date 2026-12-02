@@ -25,6 +25,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -37,7 +38,6 @@ import android.widget.Toast
 import com.raphael.handmouse.SettingsActivity
 import com.raphael.handmouse.R
 import com.raphael.handmouse.service.DimTileService
-import com.raphael.handmouse.service.HandGestureTileService
 import com.raphael.handmouse.util.Prefs
 import com.raphael.handmouse.util.KEY_DIM_AUTO
 import java.util.Locale
@@ -105,6 +105,13 @@ class RemoteControllerOverlay(
      * scroll buttons) is shown in the panel.
      */
     private var settingsOpen = false
+    private var settingsWindow: FrameLayout? = null
+    private var speedControl: SpeedControl? = null
+
+    private enum class SpeedControl(val labelRes: Int) {
+        TOUCHPAD(R.string.remote_quick_touchpad_speed),
+        AIR_MOUSE(R.string.remote_quick_air_sensitivity),
+    }
 
     // A vertical scroll must not activate the setting under the finger on ACTION_DOWN.
     private var buildingSettingsControls = false
@@ -148,6 +155,7 @@ class RemoteControllerOverlay(
                 }
             } else {
                 if (root != null) {
+                    removeSettingsWindow()
                     resetPad()
                     root?.let { runCatching { wm.removeView(it) } }
                     root = null
@@ -334,9 +342,6 @@ class RemoteControllerOverlay(
      */
     private var airButtonView: View? = null
 
-    /** Whether the touchpad's hint on screen lists the round buttons ([padHint]). */
-    private var padHintButtons = false
-
     /** The chip's hold last logged as shown (null: hidden), so each show and hide is logged once. */
     private var chipLogged: Int? = null
 
@@ -356,11 +361,13 @@ class RemoteControllerOverlay(
         onScreenChange = { on ->
             // Screen off: nobody can hold the cursor through the panel, so the air mouse stops.
             if (!on) {
+                settingsOpen = false
+                removeSettingsWindow()
                 rawWindowAuthorized = false
                 rawWindowDownPoint = null
                 latestRawFrame = null
             }
-            if (root != null) actions.setPanelExpanded(expanded && on)
+            if (root != null) actions.setPanelExpanded(expanded && on && !settingsOpen)
             suggestion.onExpanded(expanded && on && root != null, SystemClock.uptimeMillis())
             suggestionChanged()
         },
@@ -401,7 +408,7 @@ class RemoteControllerOverlay(
             setPadButtonActive(it, on)
             it.contentDescription = airDescription(on)
         }
-        (padView as? TextView)?.text = padHint(padHintButtons)
+        (padView as? TextView)?.text = padHint()
         headStatusLine?.let { line ->
             val status = headStatusText()
             line.text = status
@@ -493,6 +500,8 @@ class RemoteControllerOverlay(
     }
 
     private fun removePanel() {
+        settingsOpen = false
+        removeSettingsWindow()
         actions.cancelZonePicker()
         clearZonePickerUi()
         resetPad()
@@ -593,6 +602,7 @@ class RemoteControllerOverlay(
      */
     private fun render(open: Boolean) {
         if (!Settings.canDrawOverlays(service)) return
+        if (!open) settingsOpen = false
         if (!open && zoneMode) {
             actions.cancelZonePicker()
             clearZonePickerUi()
@@ -673,7 +683,8 @@ class RemoteControllerOverlay(
         }
         // The air mouse turns its axes exactly when the panel visibly turns, never mid-touch.
         actions.onDeviceOrientation(hold)
-        val usable = open && root != null && orientationTracker.screenOn
+        if (settingsOpen && root != null) renderSettingsWindow() else removeSettingsWindow()
+        val usable = open && root != null && orientationTracker.screenOn && !settingsOpen
         actions.setPanelExpanded(usable)
         suggestion.onAirMouse(prefs.airMouse, now)
         suggestion.onExpanded(usable, now)
@@ -1012,7 +1023,7 @@ class RemoteControllerOverlay(
     }
 
     /**
-     * Portrait: a bounded settings sheet above the touchpad and its three-button side rail.
+     * Portrait: a bounded touchpad and its side rail.
      * [PORTRAIT_WIDTH_DP] wide; with the touchpad enlarged it takes the remaining screen height.
      */
     private fun portraitPanel(): View {
@@ -1029,13 +1040,8 @@ class RemoteControllerOverlay(
         val usableHeight = maxOf(bounds.width() - insets.left - insets.right,
             bounds.height() - insets.top - insets.bottom)
         val heights = RemotePanelLayout.portrait(
-            (usableHeight / context.resources.displayMetrics.density).toInt(), settingsOpen,
+            (usableHeight / context.resources.displayMetrics.density).toInt(), false,
         )
-        if (!zoneMode && settingsOpen && heights.settings > 0) {
-            panel.addView(settingsSheet(), LinearLayout.LayoutParams(width, dp(heights.settings)).apply {
-                bottomMargin = dp(8)
-            })
-        }
         val padHeight = if (padMaximized) 0 else dp(heights.pad)
         val usableDp = (room / context.resources.displayMetrics.density).toInt()
         val railDp = RemotePanelLayout.railWidthDp(minOf(PORTRAIT_WIDTH_DP, usableDp))
@@ -1043,7 +1049,6 @@ class RemoteControllerOverlay(
         return panel
     }
 
-    /** In landscape the settings sheet is outside the hand rail, never between rail and pad. */
     private fun landscapePanel(): View {
         val panel = panelContainer(LinearLayout.HORIZONTAL)
         val metrics = wm.currentWindowMetrics
@@ -1057,14 +1062,7 @@ class RemoteControllerOverlay(
         )
         val widths = landscapeWidthsDp()
         val width = if (padMaximized) 0 else dp(widths.pad + widths.rail + RemotePanelLayout.RAIL_GAP_DP)
-        val settings = if (!zoneMode && settingsOpen) settingsSheet() else null
-        if (settings != null && !prefs.oneHandLeft) {
-            panel.addView(settings, LinearLayout.LayoutParams(dp(widths.settings), height).apply { rightMargin = dp(8) })
-        }
         panel.addView(padWithSideActions(widths.rail), LinearLayout.LayoutParams(width, height, if (padMaximized) 1f else 0f))
-        if (settings != null && prefs.oneHandLeft) {
-            panel.addView(settings, LinearLayout.LayoutParams(dp(widths.settings), height).apply { leftMargin = dp(8) })
-        }
         return panel
     }
 
@@ -1075,7 +1073,7 @@ class RemoteControllerOverlay(
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         val railWidth = dp(railDp)
         val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
-        val rail = if (zoneMode) actionRail(zoneButton())
+        val rail = if (zoneMode) actionRail(zoneButton(), zoneHelpButton())
             else actionRail(airButton(), backButton(), maximizeWindowButton(), zoneButton())
         if (prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             rightMargin = gap
@@ -1121,7 +1119,7 @@ class RemoteControllerOverlay(
             metrics.bounds.width() - insets.left - insets.right
         }
         val usableDp = (usablePx / context.resources.displayMetrics.density).toInt()
-        return RemotePanelLayout.landscape(usableDp, settingsOpen)
+        return RemotePanelLayout.landscape(usableDp, false)
     }
 
     private fun panelContainer(orientation: Int) = LinearLayout(context).apply {
@@ -1134,9 +1132,7 @@ class RemoteControllerOverlay(
      * The touchpad with controls floating over it, so they take none of its layout space:
      * - along the top edge: the more button ([moreButton]) at the left; the rotate chip
      *   ([rotateChip], hidden until offered), the collapse button and the enlarge switch at the
-     *   right. The round buttons are translucent so the pad still reads as one surface; they are left
-     *   out while the touchpad is enlarged and [RemoteDockPrefs.hidePadButtonsEnlarged] is on, but the
-     *   enlarge switch always stays, so the panel can be made small again;
+     *   right. The round buttons are translucent so the pad reads as one surface.
      * - under the more button: its menu ([menuPopup]; air mouse, keyboard, settings, the dock's
      *   quick-app slots), hidden until the more button shows it, in place.
      * Each takes its own touches, so a press on it never reaches the touchpad (the window's events),
@@ -1145,8 +1141,7 @@ class RemoteControllerOverlay(
      * their frames are in touchpad pixels.
      */
     private fun touchpadWithCorner(): View = FrameLayout(context).apply {
-        val showButtons = !(padMaximized && prefs.hidePadButtonsEnlarged)
-        addView(touchpad(showButtons), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(touchpad(), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         val overlays = ArrayList<View>()
         val margin = PAD_BUTTON_MARGIN_DP
         val top = Gravity.TOP or Gravity.END
@@ -1165,35 +1160,51 @@ class RemoteControllerOverlay(
                 requestRender()
             }) { false }
         }
-        // Right end: the red close (collapse) button, then the enlarge switch left of it (user
-        // 2026-11-19). Without the floating buttons the switch takes the right end.
-        val closeDp = if (showButtons) PAD_BUTTON_DP + margin else 0
         addView(enlarge, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
             topMargin = dp(margin)
-            marginEnd = dp(margin + closeDp)
+            marginEnd = dp(PAD_BUTTON_DP + 2 * margin)
         })
         overlays += enlarge
-        if (showButtons) {
-            val collapse = collapseButton()
-            addView(collapse, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
-                topMargin = dp(margin)
-                marginEnd = dp(margin)
-            })
-            overlays += collapse
-            val more = moreButton()
-            addView(more, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(margin)
-                marginStart = dp(margin)
-            })
-            overlays += more
-            val menu = menuPopup()
-            addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(PAD_ROW_DP)
-                marginStart = dp(margin)
-            })
-            overlays += menu
-            menuPopup = menu
+        val collapse = collapseButton()
+        addView(collapse, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), top).apply {
+            topMargin = dp(margin)
+            marginEnd = dp(margin)
+        })
+        overlays += collapse
+        val more = moreButton()
+        addView(more, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(margin)
+            marginStart = dp(margin)
+        })
+        overlays += more
+        val dexSettings = settingsButton(context.getString(R.string.remote_settings_label)).apply {
+            textSize = 12f
         }
+        val compactSettings = settingsButton("⚙")
+        addView(dexSettings, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(margin)
+            marginStart = dp(PAD_BUTTON_DP + 2 * margin)
+        })
+        overlays += dexSettings
+        val toolbarWidth = dp(4 * PAD_BUTTON_DP + 5 * margin)
+        addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val hasRoom = right - left >= toolbarWidth
+            dexSettings.visibility = if (hasRoom) View.VISIBLE else View.INVISIBLE
+            compactSettings.visibility = if (hasRoom) View.GONE else View.VISIBLE
+        }
+        val menu = menuPopup(compactSettings)
+        addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(PAD_ROW_DP)
+            marginStart = dp(margin)
+        })
+        overlays += menu
+        menuPopup = menu
+        val rotate = rotateNowButton()
+        addView(rotate, FrameLayout.LayoutParams(dp(PAD_BUTTON_DP), dp(PAD_BUTTON_DP), Gravity.BOTTOM or Gravity.START).apply {
+            bottomMargin = dp(margin)
+            marginStart = dp(margin)
+        })
+        overlays += rotate
         // The transient rotation chip
         // uses its own bottom-centre slot rather than overlapping the air mouse.
         val chip = rotateChipView()
@@ -1249,18 +1260,70 @@ class RemoteControllerOverlay(
     }
 
     /** Opens or closes the settings sheet; filled with the accent while it is open. */
-    private fun settingsButton(): View =
+    private fun settingsButton(label: String): TextView =
         padButton(
-            "⚙",
+            label,
             context.getString(if (settingsOpen) R.string.remote_settings_close else R.string.remote_settings_open),
             active = settingsOpen,
         ).also { b ->
             // The re-render waits for the lift (requestRender), and closes the menu.
-            actOnPress(b, "⚙ open=" + !settingsOpen) {
+            actOnPress(b, "DeX settings open=" + !settingsOpen) {
                 settingsOpen = !settingsOpen
                 requestRender()
             }
         }
+
+    private fun removeSettingsWindow() {
+        speedControl = null
+        val window = settingsWindow ?: return
+        settingsWindow = null
+        runCatching { wm.removeView(window) }
+    }
+
+    private fun renderSettingsWindow() {
+        val metrics = wm.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+        )
+        val width = (metrics.bounds.width() - insets.left - insets.right - dp(28)).coerceAtLeast(1)
+        val height = (metrics.bounds.height() - insets.top - insets.bottom - dp(28)).coerceAtLeast(1)
+        val window = settingsWindow ?: FrameLayout(context).apply {
+            setBackgroundColor(Color.argb(80, 0, 0, 0))
+            setOnClickListener {
+                settingsOpen = false
+                requestRender()
+            }
+        }
+        val previousScroll = (window.getChildAt(0) as? android.widget.ScrollView)?.scrollY ?: 0
+        val sheet = settingsSheet().apply {
+            background = rounded(Color.rgb(26, 30, 36), 18f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            isClickable = true
+        }
+        window.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+        window.removeAllViews()
+        val sheetWidth = minOf(dp(360), width)
+        sheet.measure(
+            MeasureSpec.makeMeasureSpec(sheetWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST),
+        )
+        window.addView(sheet, FrameLayout.LayoutParams(sheetWidth, sheet.measuredHeight, Gravity.CENTER))
+        sheet.post { sheet.scrollTo(0, previousScroll) }
+        if (settingsWindow == null) {
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply { setTitle("Eye Tools Remote Settings") }
+            runCatching { wm.addView(window, params) }
+                .onSuccess { settingsWindow = window }
+                .onFailure {
+                    settingsOpen = false
+                    android.util.Log.w(logTag, "Could not open floating remote settings", it)
+                }
+        }
+    }
 
     /** Collapses the panel to the floating button. */
     private fun collapseButton(): View =
@@ -1302,7 +1365,7 @@ class RemoteControllerOverlay(
      * behave as the dock always did ([dockButton]). Every landing on it marks the touch as the menu's
      * ([menuTouch]); its gaps take the touch too, so nothing on it reaches the touchpad.
      */
-    private fun menuPopup(): LinearLayout = object : LinearLayout(context) {
+    private fun menuPopup(settings: View): LinearLayout = object : LinearLayout(context) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) menuTouch = true
             return super.dispatchTouchEvent(ev)
@@ -1315,7 +1378,7 @@ class RemoteControllerOverlay(
         visibility = View.GONE
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf(keyboardButton(), settingsButton(), handednessButton()).forEachIndexed { i, button ->
+            listOf(keyboardButton(), settings, handednessButton()).forEachIndexed { i, button ->
                 addView(button, LinearLayout.LayoutParams(dp(MENU_ITEM_DP), dp(MENU_ITEM_DP)).apply {
                     if (i > 0) marginStart = dp(4)
                 })
@@ -1394,10 +1457,12 @@ class RemoteControllerOverlay(
      * tap reaches the hold in hand, instead of a chain of taps through re-anchoring layouts.
      */
     private fun rotateNowButton(): View =
-        momentary("↻ 지금 방향", "패널을 지금 쥔 방향으로 돌리기 (방향을 읽을 수 없으면 시계 방향 90°)", textSize = 11f) {
-            val sensed = orientationTracker.sensedHold
-            applyPanelHold(PanelOrientationMath.manualHold(prefs.panelHold, sensed), "manual (sensed=$sensed)")
-        }.apply { text = "↻\n지금 방향" }
+        padButton("↻", context.getString(R.string.remote_rotate_description)).also { button ->
+            tapOrHold(button, "rotate", {
+                val sensed = orientationTracker.sensedHold
+                applyPanelHold(PanelOrientationMath.manualHold(prefs.panelHold, sensed), "manual (sensed=$sensed)")
+            }) { false }
+        }
 
     /**
      * Turns the panel to [hold], the user's explicit choice ([how] says which control, for the log).
@@ -1440,15 +1505,6 @@ class RemoteControllerOverlay(
         mainHandler.removeCallbacks(suggestionTick)
         suggestion.nextDeadline()?.let { mainHandler.postAtTime(suggestionTick, it) }
     }
-
-    // Destructive action only on the dedicated, clearly labelled button after a real long hold.
-    private fun closeWindowButton(): View =
-        railButton(R.drawable.ic_remote_close, context.getString(R.string.remote_action_close),
-            context.getString(R.string.remote_close_description),
-            { Toast.makeText(context,R.string.remote_close_hint,Toast.LENGTH_SHORT).show() }) {
-            actions.closeActive()
-            true
-        }.apply { setTextColor(Color.rgb(255,150,150)) }
 
     private fun backButton(): View =
         railButton(R.drawable.ic_remote_back, context.getString(R.string.remote_action_back),
@@ -1503,23 +1559,37 @@ class RemoteControllerOverlay(
         return ok
     }
 
-    private fun zoneButton(): View = railButton(R.drawable.ic_remote_zone,
-        context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
-        context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
-        { toggleZonePicker() }).apply {
+    private fun zoneButton(): View {
+        val arrange: (() -> Boolean)? = if (zoneMode) null else actions::arrangeZoneWindows
+        return railButton(R.drawable.ic_remote_zone,
+            context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
+            context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
+            { toggleZonePicker() }, hold = arrange).apply {
             if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
             isEnabled=!zoneMoving
         }
+    }
+
+    private fun zoneHelpButton(): View = textButton(context.getString(R.string.zone_help_short)).apply {
+        textSize = 10f
+        contentDescription = context.getString(R.string.zone_help_title)
+        isEnabled = !zoneMoving
+        releaseAction(this, contentDescription.toString(), tap = {
+            if (actions.openFovZoneSettings(showHelp = true)) toggleZonePicker()
+        })
+    }
 
     private fun zonePad(): View = LinearLayout(context).apply {
         orientation=LinearLayout.VERTICAL
         background=rounded(Color.rgb(12,14,17),16f)
         setPadding(dp(5),dp(5),dp(5),dp(5))
         val preview=zonePreview
+        val currentZone = preview?.cells?.singleOrNull { it.selected && it.index > 0 }?.index
         addView(TextView(context).apply {
             text=when {
                 zoneMoving -> context.getString(R.string.zone_moving)
                 preview==null -> context.getString(R.string.zone_loading)
+                currentZone != null -> context.getString(R.string.zone_target_current, preview.target, currentZone)
                 else -> context.getString(R.string.zone_target,preview.target)
             }
             textSize=12f
@@ -1529,64 +1599,85 @@ class RemoteControllerOverlay(
             ellipsize=TextUtils.TruncateAt.END
         },LinearLayout.LayoutParams(-1,-2))
         if(preview!=null && !zoneMoving) {
-            // Normalized DeX work-area coordinates: preserve the actual positions, rows and
-            // reserved center. The phone map fills the available pad rather than using a fixed grid.
+            val gridCells = preview.cells.filter { it.index > 0 }
+            val alternateCells = preview.cells.filter { it.index == 0 }
+            fun cellButton(cell: RemoteZonePreview.Cell, title: String): TextView {
+                val label = cell.occupant ?: context.getString(R.string.zone_empty)
+                val button = TextView(context).apply {
+                    text = if (cell.index > 0 || cell.occupant != null) "$title\n$label" else title
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Color.WHITE)
+                    background = rounded(when {
+                        cell.selected -> Color.rgb(43,116,87)
+                        !cell.enabled -> Color.rgb(70,51,54)
+                        cell.occupant != null -> Color.rgb(48,72,96)
+                        else -> Color.rgb(39,45,51)
+                    },8f)
+                    contentDescription = if (cell.index > 0)
+                        context.getString(R.string.zone_cell_description, cell.index, label)
+                    else "$title, $label"
+                    isEnabled = cell.enabled
+                }
+                releaseAction(button, cell.key, {
+                    if (zoneMode && !zoneMoving && zonePreview === preview) {
+                        zoneMoving = true
+                        if (actions.chooseZone(cell.key)) {
+                            button.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            requestRender()
+                        } else if (zoneMode) {
+                            zoneMoving = false
+                            requestRender()
+                        }
+                    }
+                })
+                return button
+            }
             val map=object: android.view.ViewGroup(context) {
-                private fun edges(i: Int,w: Int,h: Int): IntArray {
-                    val cell=preview.cells[i]
-                    return intArrayOf((cell.left*w).roundToInt(),(cell.top*h).roundToInt(),
-                        (cell.right*w).roundToInt(),(cell.bottom*h).roundToInt())
+                private fun cellBounds(index: Int, frame: DexTasks.Bounds): DexTasks.Bounds {
+                    val cell = gridCells[index]
+                    return DexTasks.Bounds(
+                        frame.left + (cell.left * frame.width).roundToInt(),
+                        frame.top + (cell.top * frame.height).roundToInt(),
+                        frame.left + (cell.right * frame.width).roundToInt(),
+                        frame.top + (cell.bottom * frame.height).roundToInt(),
+                    )
                 }
                 override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
                     val w=View.MeasureSpec.getSize(widthMeasureSpec)
                     val h=View.MeasureSpec.getSize(heightMeasureSpec)
                     setMeasuredDimension(w,h)
+                    val frame = preview.mapFrame(w, h)
                     for(i in 0 until childCount) {
-                        val e=edges(i,w,h)
-                        getChildAt(i).measure(View.MeasureSpec.makeMeasureSpec((e[2]-e[0]-dp(2)).coerceAtLeast(0),View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec((e[3]-e[1]-dp(2)).coerceAtLeast(0),View.MeasureSpec.EXACTLY))
+                        val bounds = cellBounds(i, frame)
+                        getChildAt(i).measure(
+                            View.MeasureSpec.makeMeasureSpec((bounds.width - dp(2)).coerceAtLeast(0), View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec((bounds.height - dp(2)).coerceAtLeast(0), View.MeasureSpec.EXACTLY),
+                        )
                     }
                 }
                 override fun onLayout(changed: Boolean,l: Int,t: Int,r: Int,b: Int) {
+                    val frame = preview.mapFrame(r - l, b - t)
                     for(i in 0 until childCount) {
-                        val e=edges(i,r-l,b-t)
-                        val child=getChildAt(i)
-                        child.layout(e[0],e[1],e[0]+child.measuredWidth,e[1]+child.measuredHeight)
+                        val bounds = cellBounds(i, frame)
+                        val child = getChildAt(i)
+                        child.layout(bounds.left, bounds.top, bounds.left + child.measuredWidth, bounds.top + child.measuredHeight)
                     }
                 }
             }.apply {
                 layoutDirection=View.LAYOUT_DIRECTION_LTR
-                preview.cells.forEach { cell ->
-                    val label=cell.occupant ?: context.getString(R.string.zone_empty)
-                    val button=TextView(context).apply {
-                        text=cell.index.toString()+"\n"+label
-                        gravity=Gravity.CENTER
-                        textSize=12f
-                        maxLines=3
-                        ellipsize=TextUtils.TruncateAt.END
-                        setTextColor(Color.WHITE)
-                        background=rounded(when {
-                            cell.selected -> Color.rgb(43,116,87)
-                            !cell.enabled -> Color.rgb(70,51,54)
-                            cell.occupant!=null -> Color.rgb(48,72,96)
-                            else -> Color.rgb(39,45,51)
-                        },8f)
-                        contentDescription=context.getString(R.string.zone_cell_description,cell.index,label)
-                        isEnabled=cell.enabled
-                    }
-                    releaseAction(button,cell.key,{
-                        if(zoneMode && !zoneMoving && zonePreview===preview) {
-                            zoneMoving=true
-                            if(actions.chooseZone(cell.key)) {
-                                button.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                requestRender()
-                            } else if(zoneMode) { zoneMoving=false; requestRender() }
-                        }
-                    })
-                    addView(button)
-                }
+                gridCells.forEach { addView(cellButton(it, it.index.toString())) }
             }
-            addView(map,LinearLayout.LayoutParams(-1,0,1f))
+            addView(map, LinearLayout.LayoutParams(-1, 0, 1f))
+            if (alternateCells.isNotEmpty()) {
+                val buttons = alternateCells.map { cell ->
+                    val label = if (cell.key == "LM") R.string.zone_left_middle else R.string.zone_right_middle
+                    cellButton(cell, context.getString(label))
+                }
+                addView(buttonRow(*buttons.toTypedArray()), LinearLayout.LayoutParams(-1, dp(42)))
+            }
         } else {
             addView(View(context),LinearLayout.LayoutParams(-1,0,1f))
         }
@@ -1670,7 +1761,7 @@ class RemoteControllerOverlay(
     }
 
     /** All settings remain reachable by scrolling; rows keep 48 dp touch targets. */
-    private fun settingsSheet(): View {
+    private fun settingsSheet(): android.widget.ScrollView {
         val rows = try {
             buildingSettingsControls = true
             settingsRows(48)
@@ -1689,49 +1780,62 @@ class RemoteControllerOverlay(
         }
     }
 
-    /**
-     * The settings sheet with each row's height in dp (a switch or button row is [rowDp]): the
-     * touchpad speed and air mouse sensitivity sliders, the head compensation switch, the switch
-     * that hides auxiliary controls while enlarged (air mouse and side actions stay), auto-dimming and hand
-     * gesture switches side by side ([dimToggle], [handGestureToggle]; the DeX system cursor switch,
-     * [cursorToggle], is no longer shown: spec section S-8), and the manual rotate ([rotateNowButton])
-     * beside the scroll buttons (two fingers on the touchpad do the same). The floating button's
-     * place is chosen by dragging it, so the sheet has no corner control any more.
-     */
-    private fun settingsRows(rowDp: Int): List<Pair<View, Int>> {
-        val system = actions.systemCursorActive
-        return listOf(
-            sliderRow(
-                "터치패드 속도",
+    private fun settingsRows(rowDp: Int): List<Pair<View, Int>> = buildList {
+        add(buttonRow(
+            settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
+            settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
+        ) to rowDp)
+        val touchpad = speedButton(SpeedControl.TOUCHPAD, prefs.pointerSpeed)
+        val airMouse = speedButton(SpeedControl.AIR_MOUSE, prefs.airSensitivity)
+        add(buttonRow(touchpad, airMouse) to rowDp)
+        val slider = when (speedControl) {
+            SpeedControl.TOUCHPAD -> sliderRow(
+                context.getString(SpeedControl.TOUCHPAD.labelRes),
                 prefs.pointerSpeed,
                 RemoteDockPrefs.TOUCHPAD_SPEED_MIN,
                 RemoteDockPrefs.TOUCHPAD_SPEED_MAX,
             ) { speed ->
                 touchpadSpeed = speed
                 prefs.pointerSpeed = speed
-            } to SLIDER_ROW_DP,
-            sliderRow(
-                "공중 마우스 감도",
+                updateSpeedButton(touchpad, SpeedControl.TOUCHPAD, speed)
+            }
+            SpeedControl.AIR_MOUSE -> sliderRow(
+                context.getString(SpeedControl.AIR_MOUSE.labelRes),
                 prefs.airSensitivity,
                 RemoteDockPrefs.AIR_SENSITIVITY_MIN,
                 RemoteDockPrefs.AIR_SENSITIVITY_MAX,
-            ) { actions.setAirSensitivity(it) } to SLIDER_ROW_DP,
-            headToggle() to rowDp,
-            hidePadButtonsToggle() to rowDp,
-            buttonRow(dimToggle(), handGestureToggle()) to rowDp,
-            buttonRow(railButton(R.drawable.ic_remote_recenter,context.getString(R.string.remote_action_fov),
-                context.getString(R.string.remote_fov_description),
-                { actions.openFovZoneSettings() }),closeWindowButton()) to rowDp,
-            rotateNowButton() to rowDp,
-            buttonRow(
-                momentary(if (system) "↑ 스크롤" else "↑ 스와이프", if (system) "커서 위치에서 위로 스크롤 (휠 5칸)" else "커서 아래 창 위로 스와이프", textSize = 12f) {
-                    actions.swipeActive(true)
-                },
-                momentary(if (system) "↓ 스크롤" else "↓ 스와이프", if (system) "커서 위치에서 아래로 스크롤 (휠 5칸)" else "커서 아래 창 아래로 스와이프", textSize = 12f) {
-                    actions.swipeActive(false)
-                },
-            ) to rowDp,
-        )
+            ) { sensitivity ->
+                actions.setAirSensitivity(sensitivity)
+                updateSpeedButton(airMouse, SpeedControl.AIR_MOUSE, sensitivity)
+            }
+            null -> null
+        }
+        if (slider != null) add(slider to SLIDER_ROW_DP)
+        add(buttonRow(dimToggle(), headToggle()) to rowDp)
+    }
+
+    private fun speedButton(control: SpeedControl, value: Float): TextView {
+        val label = context.getString(control.labelRes)
+        return momentary(label, label, textSize = 12f) {
+            speedControl = if (speedControl == control) null else control
+            requestRender()
+        }.apply {
+            isSelected = speedControl == control
+            if (isSelected) background = rounded(ACTIVE_COLOR, 18f)
+            updateSpeedButton(this, control, value)
+        }
+    }
+
+    private fun updateSpeedButton(button: TextView, control: SpeedControl, value: Float) {
+        val label = context.getString(control.labelRes)
+        val multiplier = multiplierLabel(value)
+        button.text = "$label · $multiplier"
+        button.contentDescription = "$label, $multiplier"
+    }
+
+    private fun settingsLink(labelRes: Int, open: () -> Unit): View {
+        val label = context.getString(labelRes)
+        return momentary(label, label) { open() }
     }
 
     /**
@@ -1803,25 +1907,17 @@ class RemoteControllerOverlay(
      * line is kept in [headStatusLine] so [refreshHeadStatus] can follow the IMU without a re-render.
      */
     private fun headToggle(): View = toggleView(
-        "머리 기준 보정 (안경 IMU)",
+        context.getString(R.string.remote_quick_head_compensation),
         "머리 움직임 보정 (안경 IMU)",
         prefs.headCompensation,
         status = headStatusText(),
-        labelSize = 13f,
+        labelSize = 12f,
         keepStatusLine = { headStatusLine = it },
     ) { actions.setHeadCompensation(!prefs.headCompensation) }
 
     /** The head switch's amber line, or null when there is nothing to say. */
     private fun headStatusText(): String? =
         if (prefs.headCompensation && prefs.airMouse && !actions.headMotionLive) "안경 IMU 없음" else null
-
-    /** Hides the touchpad's round buttons while it is enlarged ([RemoteDockPrefs.hidePadButtonsEnlarged]). */
-    private fun hidePadButtonsToggle(): View = toggleView(
-        "확대 모드에서 보조 버튼 숨기기",
-        "확대 모드에서 메뉴·닫기 버튼 숨기기 (공중 마우스와 한손 액션은 유지)",
-        prefs.hidePadButtonsEnlarged,
-        labelSize = 12f,
-    ) { prefs.hidePadButtonsEnlarged = !prefs.hidePadButtonsEnlarged }
 
     /**
      * Auto-dimming of the glasses ([Prefs.dimAuto]), the same setting as the app's settings screen
@@ -1842,23 +1938,6 @@ class RemoteControllerOverlay(
     ) {
         appPrefs.dimAuto = !appPrefs.dimAuto
         DimTileService.refresh(service)
-    }
-
-    /**
-     * Hand tracking gestures on the glasses camera ([Prefs.trackingEnabled]), the same setting as the
-     * app's settings screen, the capture notification's button and the Quick Settings tile
-     * ([HandGestureTileService]); the capture service applies it as it is saved. Re-renders the
-     * panel itself, like [dimToggle].
-     */
-    private fun handGestureToggle(): View = toggleView(
-        "핸드 제스처",
-        "핸드 제스처 (안경 카메라 손 추적)",
-        appPrefs.trackingEnabled,
-        labelSize = 12f,
-    ) {
-        appPrefs.trackingEnabled = !appPrefs.trackingEnabled
-        HandGestureTileService.refresh(service)
-        requestRender()
     }
 
     /**
@@ -2166,15 +2245,12 @@ class RemoteControllerOverlay(
     /**
      * The touchpad: a hint and the listener that hands its touch events to [touchRouter] (which
      * feeds [padMachine] with them unless raw frames do). The RotatedFrame turns the touch points
-     * too, so x/y here are upright for the hand. The hint lists the pad's gestures and the buttons'
-     * long presses, below the row of floating controls along the top edge; with [buttonsShown] also
-     * what the less obvious round buttons do.
+     * too, so x/y here are upright for the hand.
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun touchpad(buttonsShown: Boolean): View {
-        padHintButtons = buttonsShown
+    private fun touchpad(): View {
         val pad = TextView(context).apply {
-            text = padHint(buttonsShown)
+            text = padHint()
             setTextColor(Color.argb(180, 255, 255, 255))
             textSize = 12f
             gravity = Gravity.CENTER
@@ -2191,8 +2267,8 @@ class RemoteControllerOverlay(
         return pad
     }
 
-    /** The touchpad's hint for the current cursor mode and air mouse; with [buttonsShown] the round buttons' line. */
-    private fun padHint(buttonsShown: Boolean): String {
+    /** Hints for the current cursor mode, gestures and floating controls. */
+    private fun padHint(): String {
         val system = actions.systemCursorActive
         val drag = if (appPrefs.remoteTapDrag) TAP_DRAG_HINT else HOLD_DRAG_HINT
         val railHint = context.getString(R.string.remote_rail_hold_hint)
@@ -2202,7 +2278,7 @@ class RemoteControllerOverlay(
                 (if (system) "\n$SYSTEM_TWO_FINGER_HINT" else "") + "\n$THREE_FINGER_HINT\n$airHint"
             system -> "DeX 커서 TOUCHPAD\n$drag\n$SYSTEM_TWO_FINGER_HINT\n$THREE_FINGER_HINT\n$railHint"
             else -> "DeX TOUCHPAD\n$drag\n두 손가락 ↑↓ = 커서 아래 창 스와이프\n$THREE_FINGER_HINT\n$railHint"
-        } + if (buttonsShown) "\n${context.getString(R.string.remote_pad_menu_hint)}" else ""
+        } + "\n${context.getString(R.string.remote_pad_menu_hint)}"
     }
 
     /** Hands one window touch event of the touchpad to [touchRouter], per contact, at its event time. */

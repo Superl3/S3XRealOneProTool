@@ -17,7 +17,6 @@ import com.raphael.handmouse.input.WindowController
 import com.raphael.handmouse.overlay.CursorOverlay
 import com.raphael.handmouse.overlay.DisplaySelection
 import com.raphael.handmouse.tracking.DisplayBounds
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -189,6 +188,8 @@ class RemoteDexController(
     ) {
         var tasks: List<DexTasks.Task> = emptyList()
         var source: DexTasks.Task? = null
+        var plans: Map<String, ManualZonePlan.Plan> = emptyMap()
+        var ready = false
         var moving = false
     }
     private var zonePicker: ZonePicker? = null
@@ -420,12 +421,7 @@ class RemoteDexController(
         return Pair(point.x - x0, point.y - y0)
     }
 
-    /**
-     * Overlay cursor: places it at the display centre. System cursor: with a tracked position,
-     * moves toward the centre and corrects from the observed position (see [recenterStep]);
-     * without one, pushes the cursor into the top-left corner and then moves it by half the
-     * display. A held drag follows either way.
-     */
+    /** Recenter the system cursor using measured positions so pointer acceleration is accounted for. */
     override fun recenter() {
         if (zonePicker != null) return
         val s = selectionProvider()
@@ -440,10 +436,12 @@ class RemoteDexController(
         }
         onPointerInput(dragging)
         val generation = ++recenterGeneration
+        val correction = SystemCursorRecenter(s.width, s.height)
+        encoder.reset()
         val start = systemCursor.position(s.displayId, SYSTEM_CURSOR_MAX_AGE_MS)
         if (start != null) {
             logAction("recenter system from tracked $start display=${s.displayId}")
-            recenterStep(s, generation, start, 1)
+            recenterSystem(s, generation, correction, start, 1)
             return
         }
         querySystemCursor(s.displayId) { snapshot ->
@@ -451,69 +449,45 @@ class RemoteDexController(
             val position = snapshot?.cursor
             if (position != null) {
                 logAction("recenter system from dumpsys $position display=${s.displayId}")
-                recenterQueried(s, generation, position, 1)
+                recenterSystem(s, generation, correction, position, 1)
             } else {
-                recenterByCorner(s, generation)
+                val sent = sendMouse(encoder.move(-RECENTER_PUSH_PX, -RECENTER_PUSH_PX), MouseSource.OTHER)
+                logAction("recenter system corner push sent=$sent display=${s.displayId}")
+                if (sent) readRecenterPosition(s, generation) { corner ->
+                    recenterSystem(s, generation, correction, corner, 1)
+                }
             }
         }
     }
 
-    /** Recenter without a known position: push into the top-left corner, then move by half the display. */
-    private fun recenterByCorner(s: DisplaySelection, generation: Int) {
-        // The cursor stops at the display edges, so this lands in the corner from anywhere.
-        encoder.reset()
-        val sent = sendMouse(encoder.move(-RECENTER_PUSH_PX, -RECENTER_PUSH_PX), MouseSource.OTHER)
-        logAction("recenter system corner push sent=$sent display=${s.displayId}")
-        // Sent after a pause, so pointer acceleration sees a fresh single move rather than a fast swipe.
-        mainHandler.postDelayed({
-            if (generation != recenterGeneration || !useSystemCursor()) return@postDelayed
-            onPointerInput(dragging)
-            encoder.reset()
-            sendMouse(encoder.move(s.width / 2f, s.height / 2f), MouseSource.OTHER)
-        }, RECENTER_SETTLE_MS)
-    }
-
-    /**
-     * Move number [move] of a closed-loop recenter, from the tracked [position] toward the centre of
-     * [s]. Ends within [RECENTER_TOLERANCE_PX], after [RECENTER_MAX_MOVES] moves, or when no
-     * position newer than the last move arrives within [RECENTER_SETTLE_MS].
-     */
-    private fun recenterStep(s: DisplaySelection, generation: Int, position: Pair<Float, Float>, move: Int) {
-        val ex = s.width / 2f - position.first
-        val ey = s.height / 2f - position.second
-        if (hypot(ex, ey) <= RECENTER_TOLERANCE_PX) return
-        sendMouse(encoder.move(ex, ey), MouseSource.OTHER)
-        if (move >= RECENTER_MAX_MOVES) return
-        val sentAt = SystemClock.uptimeMillis()
-        mainHandler.postDelayed({
-            if (generation != recenterGeneration || !useSystemCursor()) return@postDelayed
-            // Only a position recorded after this move tells where it went.
-            val next = systemCursor.position(s.displayId, SystemClock.uptimeMillis() - sentAt)
-                ?: return@postDelayed
-            recenterStep(s, generation, next, move + 1)
-        }, RECENTER_SETTLE_MS)
-    }
-
-    /**
-     * Like [recenterStep], but each next position is read through the shell ([SystemCursorQuery]):
-     * pointer acceleration makes one relative move land short or long, so it corrects from where
-     * the cursor really went, up to [RECENTER_MAX_MOVES] moves. The reading waits
-     * [RECENTER_QUERY_SETTLE_MS] after the move, and [querySystemCursor] only answers with a dump
-     * started after the call, so it is never the position from before the move.
-     */
-    private fun recenterQueried(s: DisplaySelection, generation: Int, position: Pair<Float, Float>, move: Int) {
-        val ex = s.width / 2f - position.first
-        val ey = s.height / 2f - position.second
-        if (hypot(ex, ey) <= RECENTER_TOLERANCE_PX) return
+    private fun recenterSystem(
+        s: DisplaySelection,
+        generation: Int,
+        correction: SystemCursorRecenter,
+        position: Pair<Float, Float>,
+        move: Int,
+    ) {
+        val delta = correction.next(position.first, position.second)
+        if (delta == null || move > RECENTER_MAX_MOVES) {
+            logAction("recenter system readback $position moves=${move - 1} display=${s.displayId}")
+            return
+        }
         onPointerInput(dragging)
-        sendMouse(encoder.move(ex, ey), MouseSource.OTHER)
-        if (move >= RECENTER_MAX_MOVES) return
+        if (sendMouse(encoder.move(delta.first, delta.second), MouseSource.OTHER)) {
+            readRecenterPosition(s, generation) { next ->
+                recenterSystem(s, generation, correction, next, move + 1)
+            }
+        }
+    }
+
+    private fun readRecenterPosition(s: DisplaySelection, generation: Int, read: (Pair<Float, Float>) -> Unit) {
+        // Read after the system cursor has consumed the virtual mouse report.
         mainHandler.postDelayed({
             if (generation != recenterGeneration || !useSystemCursor()) return@postDelayed
             querySystemCursor(s.displayId) { snapshot ->
                 val next = snapshot?.cursor
                 if (next == null || generation != recenterGeneration || !useSystemCursor()) return@querySystemCursor
-                recenterQueried(s, generation, next, move + 1)
+                read(next)
             }
         }, RECENTER_QUERY_SETTLE_MS)
     }
@@ -943,11 +917,13 @@ class RemoteDexController(
 
     override fun toggleMaximize() = mutateWindow(close = false, restoreOnly = false)
 
-    override fun openFovZoneSettings(): Boolean {
+    override fun openFovZoneSettings(showHelp: Boolean, showTuning: Boolean): Boolean {
         refreshFovContext()
         return runCatching {
             val intent = Intent(service, FovZoneSettingsActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_HELP, showHelp)
+                .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_TUNING, showTuning)
             val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
             service.startActivity(intent, options)
             true
@@ -1027,14 +1003,37 @@ class RemoteDexController(
                 message=service.getString(R.string.dex_geometry_changed)) }
         }
         fovGeometry = geometry
-        FovZoneUiState.update { old -> old.copy(work=work,
-            minimum=density?.let { FovZonePrefs.minimum(service,it) } ?: FovZones.Minimum()) }
+        val minimum = density?.let { FovZonePrefs.minimum(service,it) } ?: FovZones.Minimum()
+        if (work != null && work.width >= 20 && work.height >= 20) {
+            ManualZonePlan.layout(work, FovZonePrefs.read(service), FovZonePrefs.manualCount(service), minimum)
+        }
+        FovZoneUiState.update { old -> old.copy(work=work,minimum=minimum) }
     }
 
     private fun rejectFov(message: String): Boolean {
         if (!FovZoneUiState.value.busy) FovZoneUiState.update { it.copy(message=message,busy=false) }
         windowFailure(message)
         return false
+    }
+
+    override fun arrangeZoneWindows(): Boolean = applyFovZones(restore = false)
+
+    private fun hideZoneCaption(
+        display: DisplayBounds, density: Int, task: DexTasks.Task, active: () -> Boolean,
+        complete: (Boolean) -> Unit,
+    ) {
+        val support = android.os.Build.MODEL == "SM-S937N" && android.os.Build.VERSION.SDK_INT == 37 &&
+            density == 240 && isAuraDex(display)
+        if (!support || !active()) { complete(false); return }
+        val bridge = shellBridge()
+        ZoneCaptionHider(task, DexTasks.Bounds(0, 0, display.width, display.height),
+            command = { args, done -> bridge.runCommandIf(args, active, done) },
+            later = { ms, action -> mainHandler.postDelayed({ action() }, ms) },
+            targetOnTop = { windows.topAppRef(display)?.packageName == task.component.substringBefore('/') },
+            complete = { hidden ->
+                android.util.Log.i("DexZoneCaption", "task=${task.id} bounds=${task.bounds} hidden=$hidden")
+                complete(hidden)
+            }).run()
     }
 
     internal fun applyFovZones(restore: Boolean): Boolean {
@@ -1064,20 +1063,25 @@ class RemoteDexController(
         fun live() = windowMutationBusy && windowMutationEpoch == epoch &&
             selectionProvider() == selection && fovGeometry == geometry && isAuraDex(s) && bridge.permissionGranted &&
             fovDensity(s) == density && fovWorkArea(s) == work
+        val config = FovZonePrefs.read(service)
+        var captionTarget: DexTasks.Task? = null
         val runner = FovZoneRunner(
-            displayId = s.displayId, work = work, config = FovZonePrefs.read(service), minimum = minimum,
+            displayId = s.displayId, work = work, config = config.copy(clipTopCaption = false), minimum = minimum,
             session = fovSession, ownPackage = service.packageName,
+            configuredCount = FovZonePrefs.manualCount(service),
             command = { argv, callback -> bridge.runCommandIf(argv, ::live, callback) },
             layers = { windows.fovLayers(s.displayId, it) },
             live = ::live, later = { delay, action -> mainHandler.postDelayed({ action() }, delay) },
             log = { android.util.Log.i("DexFovZones", it) },
+            onArranged = { captionTarget = it },
             onTaskCount = { count -> if (windowMutationEpoch == epoch) FovZoneUiState.update { it.copy(taskCount=count) } },
             onLearn = { learned -> if (windowMutationEpoch == epoch) {
                 val updated = FovZonePrefs.learn(service,density,learned)
                 FovZoneUiState.update { it.copy(minimum=updated) }
             } },
             complete = { message, changed ->
-                if (windowMutationEpoch == epoch) {
+                fun finish(result: String) {
+                    if (windowMutationEpoch != epoch) return
                     // Do not keep a temporary maximize target after a new verified layout/restore.
                     changed.forEach { restoreBounds.remove(s.displayId to it) }
                     windowMutationBusy = false
@@ -1086,8 +1090,17 @@ class RemoteDexController(
                         restoreBounds.clear()
                         fovGeometry = null
                     }
-                    FovZoneUiState.update { it.copy(busy=false,message=message) }
-                    Toast.makeText(service, message, Toast.LENGTH_LONG).show()
+                    FovZoneUiState.update { it.copy(busy=false,message=result) }
+                    Toast.makeText(service, result, Toast.LENGTH_LONG).show()
+                }
+                val target = captionTarget
+                if (!restore && config.clipTopCaption && target != null && live()) {
+                    hideZoneCaption(s, density, target, ::live) { hidden ->
+                        finish(message + " · " + service.getString(if (hidden) R.string.zone_caption_hidden
+                            else R.string.zone_caption_unavailable))
+                    }
+                } else {
+                    finish(message)
                 }
             },
         )
@@ -1138,7 +1151,10 @@ class RemoteDexController(
         if(dragging) endDrag()
         if(windowOperationInProgress) return rejectFov(service.getString(R.string.zone_busy))
         val bridge=shellBridge()
-        if(!bridge.permissionGranted) return rejectFov(bridge.permissionHint())
+        if (!bridge.permissionGranted) {
+            if (!bridge.requestPermission()) return rejectFov(bridge.permissionHint())
+            return false
+        }
         val work=fovWorkArea(s) ?: return rejectFov(service.getString(R.string.zone_unavailable))
         val density=fovDensity(s) ?: return rejectFov(service.getString(R.string.zone_unavailable))
         val config=FovZonePrefs.read(service)
@@ -1158,13 +1174,14 @@ class RemoteDexController(
         recenterGeneration++
         finishPadPress("zone picker")
         windowMutationBusy=true
-        val z=ZonePicker(++windowMutationEpoch,selection,work,density,config,count,minimum,layout.slots,closed)
+        val destinations = layout.slots + ManualZonePlan.sideMidpoints(work, layout.slots)
+        val z=ZonePicker(++windowMutationEpoch,selection,work,density,config,count,minimum,destinations,closed)
         zonePicker=z
         FovZoneUiState.update { it.copy(work=work,minimum=minimum,busy=true,message=service.getString(R.string.zone_loading)) }
         updateAirMouse()
         updateRawTouches()
         mainHandler.postDelayed({
-            if(zonePicker===z && z.source==null) closeZone(z,service.getString(R.string.zone_unavailable))
+            if(zonePicker===z && !z.ready) closeZone(z,service.getString(R.string.zone_unavailable))
         },8_000L)
         bridge.runCommandIf(DexTasks.LIST_COMMAND,{ zoneLive(z) }) result@{ code,out ->
             if(zonePicker!==z) return@result
@@ -1181,17 +1198,22 @@ class RemoteDexController(
             z.tasks=tasks
             z.source=source
             val states=ManualZonePlan.states(z.slots,tasks)
+            z.plans = states.mapNotNull { state ->
+                val key = state.slot.cell
+                ManualZonePlan.plan(work,config,minimum,z.slots,tasks,source,key,states)?.let { key to it }
+            }.toMap()
+            z.ready = true
             val cells=states.mapIndexed { index,st ->
                 val b=st.slot.content
                 val occupant=st.occupants.singleOrNull()
-                RemoteZonePreview.Cell(st.slot.cell,index+1,
+                RemoteZonePreview.Cell(st.slot.cell,if (index < layout.slots.size) index+1 else 0,
                     (b.left-work.left).toFloat()/work.width,(b.top-work.top).toFloat()/work.height,
                     (b.right-work.left).toFloat()/work.width,(b.bottom-work.top).toFloat()/work.height,
                     if(st.occupants.size>1) service.getString(R.string.zone_ambiguous)
                         else occupant?.let(::zoneLabel),
-                    occupant==source,ManualZonePlan.plan(work,minimum,z.slots,tasks,source,st.slot.cell)!=null)
+                    occupant==source,st.slot.cell in z.plans)
             }
-            preview(RemoteZonePreview(zoneLabel(source),cells))
+            preview(RemoteZonePreview(zoneLabel(source), z.work.width.toFloat() / z.work.height, cells))
             mainHandler.postDelayed({
                 if(zonePicker===z && !z.moving) closeZone(z,service.getString(R.string.zone_cancelled))
             },45_000L)
@@ -1201,10 +1223,9 @@ class RemoteDexController(
 
     override fun chooseZone(key: String): Boolean {
         val z=zonePicker ?: return false
-        val source=z.source ?: return false
         if(z.moving) return false
         if(!zoneLive(z)) { closeZone(z,service.getString(R.string.zone_unavailable)); return false }
-        val plan=ManualZonePlan.plan(z.work,z.minimum,z.slots,z.tasks,source,key) ?: return false
+        val plan=z.plans[key] ?: return false
         z.moving=true
         val bridge=shellBridge()
         val runner=ManualZoneTransaction(z.display.displayId,service.packageName,z.tasks,plan,fovSession,
@@ -1214,7 +1235,15 @@ class RemoteDexController(
             complete={ status,changed ->
                 val message=if(status.endsWith("BOUNDS_VERIFIED")) service.getString(R.string.zone_done,status.substringBefore(" ·"))
                     else service.getString(R.string.zone_result,status)
-                closeZone(z,message,changed)
+                val source = z.source
+                val display = bounds()
+                if (status.endsWith("BOUNDS_VERIFIED") && z.config.clipTopCaption && source != null && display != null) {
+                    val destination = plan.moves.lastOrNull { it.task.id == source.id }?.destination ?: source.bounds
+                    hideZoneCaption(display, z.density, source.copy(bounds=destination), { zoneLive(z) }) { hidden ->
+                        closeZone(z, message + " · " + service.getString(if (hidden) R.string.zone_caption_hidden
+                            else R.string.zone_caption_unavailable), changed)
+                    }
+                } else closeZone(z,message,changed)
             })
         mainHandler.postDelayed({
             if(zonePicker===z) closeZone(z,service.getString(R.string.zone_interrupted),plan.moves.map { it.task.id }.toSet())
@@ -1333,12 +1362,9 @@ class RemoteDexController(
                 val key = s.displayId to task.id
                 // Restore the predecessor's hardware-tested full-display resize for this
                 // explicit button. FOV tiling still reserves the work area.
-                val config = FovZonePrefs.read(service)
-                val top = if (!close && !maximized && isAuraDex(s) && work?.top==0 && config.clipTopCaption)
-                    minOf(config.overlapPx,SystemCursorQuery.captionHeight(task,decor.orEmpty()) ?: fovSession.caption(task) ?: 0) else 0
                 val expected = if (close) null else if (maximized)
                     DexTasks.toggleWorkBounds(full,full,work,saved?.bounds)
-                else full.copy(top=-top)
+                else full
                 val still = windows.currentRef(s,ref)
                 if (!live() || still == null || still.packageName!=ref.packageName || still.bounds!=ref.bounds) {
                     finish("창 제어: 대상이 변경되어 중단")
@@ -1364,7 +1390,7 @@ class RemoteDexController(
                                 (DexTasks.readback(task,full,report)==DexTasks.Readback.APPLIED ||
                                  (work != null && DexTasks.readback(task,work,report)==DexTasks.Readback.APPLIED))) {
                                 result = DexTasks.Readback.APPLIED
-                                logAction("$name system clamped/accepted full resize; requested top=$top")
+                                logAction("$name system accepted full resize")
                             }
                             logAction("$name task=${task.id} readback=$result exit=$readExit")
                             when (result) {
@@ -1380,26 +1406,8 @@ class RemoteDexController(
                                     else finish("창 제어 결과 미확인 · 다른 동작으로 대체하지 않음")
                                 DexTasks.Readback.UNKNOWN -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
                                     else finish("창 제어 결과 확인 불가: 작업 목록을 읽지 못함")
-                                DexTasks.Readback.OTHER_CHANGE -> {
-                                    val actual=report.tasks.singleOrNull { it.id==task.id && it.displayId==s.displayId &&
-                                        it.component==task.component && it.visible }
-                                    if(top>0 && actual!=null && report.completeFor(s.displayId) && live()) {
-                                        // A rejected offscreen maximize is not a successful fullscreen.
-                                        // Restore the same verified task, not an unrelated focused window.
-                                        bridge.runCommandIf(DexTasks.resizeCommand(task.id,task.bounds),
-                                            { live() && bridge.permissionGranted }) rollbackResult@{ rc,_ ->
-                                            if(!live()) { finish(); return@rollbackResult }
-                                            mainHandler.postDelayed({
-                                                if(!live()) { finish(); return@postDelayed }
-                                                bridge.runCommand(DexTasks.LIST_COMMAND) { q,read ->
-                                                    if(!live()) { finish(); return@runCommand }
-                                                    val ok=rc==0 && q==0 && DexTasks.readback(task,task.bounds,DexTasks.snapshot(read))==DexTasks.Readback.APPLIED
-                                                    finish(if(ok) "화면 밖 캡션 이동 제한 · 이전 창 크기 복원" else "화면 밖 이동 제한 · 원복 미확인")
-                                                }
-                                            },300L)
-                                        }
-                                    } else finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
-                                }
+                                DexTasks.Readback.OTHER_CHANGE ->
+                                    finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")
                             }
                         }
                     }
@@ -1959,17 +1967,11 @@ class RemoteDexController(
         /** A tracked system cursor position older than this is not used. */
         const val SYSTEM_CURSOR_MAX_AGE_MS = 60_000L
 
-        /** Recenter: pause after a move before reading where it went (and after the corner push). */
-        const val RECENTER_SETTLE_MS = 60L
-
         /** Wait after a recenter move before the shell reads where it went (dumpsys lags the move). */
         const val RECENTER_QUERY_SETTLE_MS = 120L
 
         /** Recenter: most moves of the closed loop. */
-        const val RECENTER_MAX_MOVES = 3
-
-        /** Recenter: close enough to the centre. */
-        const val RECENTER_TOLERANCE_PX = 8f
+        const val RECENTER_MAX_MOVES = 8
 
         /** Recenter without a position: two full reports per axis, beyond any display. */
         const val RECENTER_PUSH_PX = 2f * SystemMouseEncoder.MAX_REL

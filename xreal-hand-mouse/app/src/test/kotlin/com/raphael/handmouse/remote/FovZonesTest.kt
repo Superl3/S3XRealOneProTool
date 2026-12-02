@@ -77,6 +77,16 @@ class FovZonesTest {
         assertEquals(2,FovZones.layout(work,FovZones.Config(),2,FovZones.Minimum(518,600)).capacity)
     }
 
+    @Test fun independentCenterBandsFitSixWindowsAtTheMeasuredMinimum() {
+        val config = FovZones.Config(centerTop=45, centerBottom=47)
+        val layout = ManualZonePlan.layout(work, config, 6, minimum)
+        assertEquals(listOf("L1","R1","L2","R2","C1","C3"),layout.slots.map { it.cell })
+        assertEquals(listOf(512,512,512,512,460,481),layout.slots.map { it.content.height })
+        val shorter = ManualZonePlan.layout(work, config.copy(centerBottom=40), 6, minimum)
+        assertEquals(5,shorter.slots.size)
+        assertEquals(layout.slots.take(5),shorter.slots)
+    }
+
     @Test fun learnsOnlyAnchoredClampAndScalesDensity() {
         assertEquals(minimum,FovZones.Minimum.forDensity(240))
         assertEquals(FovZones.Minimum(259,228),FovZones.Minimum.forDensity(120))
