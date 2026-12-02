@@ -64,12 +64,17 @@ class RemoteWindowActions(
         return result
     }
 
-    internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? {
-        val selected = target(windows(display.displayId), display, x, y) ?: return null
-        val pkg = runCatching { selected.root?.packageName?.toString() }.getOrNull()
-        if (pkg != null && (DexTasks.isLauncher(pkg) || pkg == service.packageName || pkg == "com.android.systemui")) return null
-        return TargetRef(selected.id, pkg, boundsOf(selected))
-    }
+    internal fun refAt(display: DisplayBounds, x: Float?, y: Float?): TargetRef? = try {
+        if (x == null || y == null) null else {
+            val list = windows(display.displayId)
+            val selected = applicationWindows(list).filter { boundsOf(it).contains(x.toInt(),y.toInt()) }
+                .maxByOrNull { it.layer }
+            val pkg = selected?.let { it.root?.packageName?.toString() }
+            if (selected == null || pkg == null || DexTasks.isLauncher(pkg) ||
+                pkg == service.packageName || pkg == "com.android.systemui") null
+            else TargetRef(selected.id,pkg,boundsOf(selected))
+        }
+    } catch (e: Exception) { Log.w(TAG,"Strict window target unavailable",e); null }
 
     internal fun currentRef(display: DisplayBounds, ref: TargetRef): TargetRef? {
         val found = applicationWindows(windows(display.displayId)).firstOrNull { it.id == ref.id } ?: return null
@@ -101,7 +106,8 @@ class RemoteWindowActions(
         if (ref.packageName != null && pkg != null && pkg != ref.packageName) return false
         if (close) {
             if (clickCaptionAction(selected, list, listOf("close window", "창 닫기", "닫기", "close"), listOf("close"), strict = true)) return true
-            return tapCaptionButton(display, selected, CaptionButton.CLOSE, decor, strict = true)
+            // A caption frame does not prove the button identity. No guessed close tap.
+            return false
         }
         val hints = if (restoreOnly) RESTORE_HINTS else MAX_HINTS + RESTORE_HINTS
         if (clickCaptionAction(selected, list, hints, if (restoreOnly) listOf("restore") else listOf("maximize", "restore"), strict = true)) return true
@@ -115,8 +121,8 @@ class RemoteWindowActions(
         val nearFull = bounds.width >= area.width-8 &&
             bounds.height >= area.height-(captionHeightPx(display.displayId)*2).toInt()
         if (restoreOnly && !maximized && !nearFull) return false
-        return tapCaptionButton(display, selected, CaptionButton.MAXIMIZE, decor, strict = true,
-            requireFrame = maximized || nearFull || restoreOnly)
+        // No guessed position tap for explicit window-size actions.
+        return false
     }
 
     /** Screen bounds of the window under ([x], [y]) on [display]; see the class doc for the rule. */

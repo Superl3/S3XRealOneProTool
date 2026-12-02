@@ -1119,6 +1119,7 @@ class RemoteControllerOverlay(
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setPadding(dp(7), dp(7), dp(7), dp(7))
             contentDescription = if (padMaximized) "터치패드 원래 크기로" else "터치패드 화면 가득"
+            tooltipText = contentDescription
             setPadButtonActive(this, padMaximized)
             // Use the existing cancel-aware classifier, not a size mutation on ACTION_DOWN.
             tapOrHold(this, "touchpad size", {
@@ -1178,18 +1179,19 @@ class RemoteControllerOverlay(
     /** Always-visible air mouse switch in the thumb rail. Tap toggles; long press recenters. */
     private fun airButton(): View {
         val on = prefs.airMouse
-        return padButton("✈", airDescription(on), active = on).also { b ->
+        return railButton(R.drawable.ic_remote_air, "에어", airDescription(on),
+            { actions.setAirMouse(!prefs.airMouse) }) {
+            actions.recenter()
+            true
+        }.also { b ->
             airButtonView = b
-            tapOrHold(b, "✈ air mouse", { actions.setAirMouse(!prefs.airMouse) }) {
-                actions.recenter()
-                true
-            }
+            setPadButtonActive(b,on)
         }
     }
 
     private fun airDescription(on: Boolean) = "공중 마우스 ${if (on) "켜짐" else "꺼짐"} (탭 = 켜기/끄기, 길게 = 커서를 가운데로)"
 
-    private fun homeDescription(air: Boolean) = if (air) "DeX 홈, 길게 누르면 커서를 가운데로" else "DeX 홈"
+    private fun homeDescription(air: Boolean) = "탭: DeX 홈 · 길게: 동작 없음"
 
     /** Brings up the soft keyboard for the input field focused on DeX (one shot; Back hides it). */
     private fun keyboardButton(): View =
@@ -1400,56 +1402,76 @@ class RemoteControllerOverlay(
         suggestion.nextDeadline()?.let { mainHandler.postAtTime(suggestionTick, it) }
     }
 
-    /** One-touch recenter, also useful in touchpad mode. No hold or menu navigation required. */
     private fun recenterButton(): View =
-        holdButton("◎", "탭: 커서 리센터 · 길게: FOV Zones 설정", { actions.recenter() }) {
-            actions.openFovZoneSettings()
-        }
+        railButton(R.drawable.ic_remote_recenter, "센터", "탭: 커서 중앙 · 길게: FOV 설정",
+            { actions.recenter() }) { actions.openFovZoneSettings() }
 
-    /** Explicit close button for cases where the input filter cancels a long press.
-     * Uses the same tap classifier as Back/Home, including its narrow filter-cancel case,
-     * and never fires just because a finger lands. */
+    // Destructive action only on the dedicated, clearly labelled button after a real long hold.
     private fun closeWindowButton(): View =
-        holdButton("⊗", "커서 아래 DeX 창 닫기", { actions.closeActive() }) {
+        railButton(R.drawable.ic_remote_close, "닫기", "길게: 커서 아래 창 닫기 · 탭: 안내",
+            { Toast.makeText(context,"창을 닫으려면 닫기 버튼을 길게 누르세요.",Toast.LENGTH_SHORT).show() }) {
             actions.closeActive()
             true
-        }.apply { setTextColor(Color.rgb(255, 150, 150)) }
+        }.apply { setTextColor(Color.rgb(255,150,150)) }
 
-    /** Tap: back. Long press: close the window under the cursor ([RemoteActions.closeActive]). */
     private fun backButton(): View =
-        holdButton("↩", "DeX 뒤로 (세 손가락 탭과 같음), 길게 누르면 커서 아래 창 닫기", { actions.back() }) {
-            actions.closeActive()
+        railButton(R.drawable.ic_remote_back, "뒤로", "탭: DeX 뒤로 · 길게: 동작 없음",
+            { actions.back() }) { false }
+
+    private fun homeButton(): View =
+        railButton(R.drawable.ic_remote_home, "홈", homeDescription(prefs.airMouse),
+            { actions.home() }) { false }.also { homeButtonView = it }
+
+    private fun maximizeWindowButton(): View =
+        railButton(R.drawable.ic_remote_expand, "확대", "탭: 창 전체 크기/복원 · 길게: FOV 재정렬",
+            { actions.toggleMaximize() }) { actions.reapplyFovZones() }
+
+    /** Consistent vector + short label. No extra rail buttons. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun railButton(icon: Int, label: String, description: String,
+                           tap: () -> Unit, hold: () -> Boolean): TextView = textButton(label).apply {
+        textSize = 9f
+        setSingleLine(true)
+        includeFontPadding = false
+        setPadding(dp(2),dp(2),dp(2),dp(2))
+        compoundDrawablePadding = dp(1)
+        val drawable = androidx.core.content.ContextCompat.getDrawable(context,icon)?.mutate()
+        drawable?.setBounds(0,0,dp(19),dp(19))
+        setCompoundDrawables(null,drawable,null,null)
+        contentDescription = description
+        val press = RemoteRailPress(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+        fun dispatch(outcome: PressClassifier.Outcome) {
+            if (outcome == PressClassifier.Outcome.NONE) return
+            mainHandler.post {
+                if (!isAttachedToWindow || !displayActive || !expanded) return@post
+                try {
+                    android.util.Log.i(logTag,"rail action=$label outcome=$outcome")
+                    if (outcome == PressClassifier.Outcome.TAP) tap()
+                    else if (hold()) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                } catch (e: Exception) {
+                    android.util.Log.e(logTag,"Rail action failed: $label $outcome",e)
+                    Toast.makeText(context,"$label 실행 실패: "+e.javaClass.simpleName,Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        val tick = Runnable { if (isAttachedToWindow) press.tick(SystemClock.uptimeMillis()) }
+        setOnTouchListener { v,event ->
+            when(event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { v.alpha = PRESSED_ALPHA; press.down(event.eventTime,event.x,event.y) }
+                MotionEvent.ACTION_MOVE -> press.move(event.x,event.y)
+                MotionEvent.ACTION_UP -> { v.alpha = 1f; dispatch(press.up(event.eventTime,event.x,event.y)) }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                    v.alpha = 1f
+                    press.cancel(event.eventTime,event.x,event.y)
+                }
+            }
+            mainHandler.removeCallbacks(tick)
+            press.nextDeadlineMs?.let { mainHandler.postAtTime(tick,it) }
             true
         }
-
-    /** Tap: home. Long press: the cursor to the middle of the display, only while the air mouse is on. */
-    private fun homeButton(): View =
-        holdButton("⌂", homeDescription(prefs.airMouse), { actions.home() }) {
-            // Read when it fires: the air mouse may have been switched since the render.
-            if (prefs.airMouse) actions.recenter()
-            prefs.airMouse
-        }.also { homeButtonView = it }
-
-    /** Tap maximizes/restores one real task; hold explicitly reorders the saved FOV layout. */
-    private fun maximizeWindowButton(): View = ImageButton(context).apply {
-        background = rounded(Color.argb(220, 48, 52, 59), 14f)
-        setImageResource(R.drawable.ic_remote_window_size)
-        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        setPadding(dp(9), dp(9), dp(9), dp(9))
-        contentDescription = "탭: 창 최대화/복원 · 길게: FOV Zones 재정렬"
-        tapOrHold(this, "window size / FOV zones", { actions.toggleMaximize() }) {
-            actions.reapplyFovZones()
-        }
+        setOnClickListener { dispatch(PressClassifier.Outcome.TAP) }
+        setOnLongClickListener { dispatch(PressClassifier.Outcome.LONG); true }
     }
-
-    /** A panel button with a tap and a long action ([tapOrHold]); [hold] says whether it acted. */
-    private fun holdButton(label: String, description: String, tap: () -> Unit, hold: () -> Boolean): TextView =
-        textButton(label).apply {
-            // Icon only (user 2026-11-19: the bottom buttons need no text).
-            textSize = 22f
-            contentDescription = description
-            tapOrHold(this, label, tap, hold)
-        }
 
     /**
      * The settings rows ([settingsRows]) stacked 6 dp apart, each at its own height. [compact] (the

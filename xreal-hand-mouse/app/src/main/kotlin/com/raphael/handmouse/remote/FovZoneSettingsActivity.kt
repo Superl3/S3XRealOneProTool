@@ -56,6 +56,9 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         }
         body.addView(TextView(this).apply { textSize = 23f; text = "DeX FOV Zones" })
         body.addView(TextView(this).apply {
+            text = "리모트 버튼 안내\n에어: 탭 켜기/끄기 · 길게 리센터\n센터: 탭 리센터 · 길게 이 설정\n뒤로 / 홈: 탭만 실행\n확대: 탭 전체 크기/복원 · 길게 재정렬\n닫기: 길게 눌렀다 떼기 (탭은 안내)\n모서리 화살표: 휴대폰 터치패드 크기 변경"
+        })
+        body.addView(TextView(this).apply {
             text = "실제 DeX 창 배치 · 창 선택 후 최대화 버튼 길게 눌러 재정렬. 리센터 길게: 설정. " +
                 "배경은 DeX에서 직접 검은색으로 설정하고 Black Lift/디밍은 필요에 따라 끄세요. " +
                 "가로형 창 우선. 좌우는 중앙 높이와 독립적으로 균등 분할하며, 최소 크기에 맞지 않으면 실행하지 않습니다."

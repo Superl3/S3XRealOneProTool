@@ -502,6 +502,8 @@ class RemoteDexController(
         }
         val systemMode = useSystemCursor()
         val overlay = if (systemMode) null else cursor.cursorPosition
+        val trackedAtPress = if (systemMode) systemCursor.position(s.displayId,SYSTEM_CURSOR_MAX_AGE_MS) else null
+        val hoveredAtPress = if (systemMode) hoverPoint(s) else null
         windowActionPending = true
         var done = false
         fun act(snapshot: SystemCursorQuery.Snapshot?) {
@@ -519,11 +521,10 @@ class RemoteDexController(
                 block(overlay, "overlay", decor)
                 return
             }
-            val tracked = systemCursor.position(s.displayId, SYSTEM_CURSOR_MAX_AGE_MS)
             when {
-                tracked != null -> block(tracked, "tracked", decor)
+                trackedAtPress != null -> block(trackedAtPress, "tracked-at-press", decor)
                 snapshot?.cursor != null -> block(snapshot.cursor, "dumpsys", decor)
-                else -> block(hoverPoint(s), "hover", decor)
+                else -> block(hoveredAtPress, "hover-at-press", decor)
             }
         }
         if (!shellBridge().permissionGranted) {
@@ -852,11 +853,16 @@ class RemoteDexController(
     override fun openFovZoneSettings(): Boolean {
         refreshFovContext()
         return runCatching {
-            val intent = Intent(service, FovZoneSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = Intent(service, FovZoneSettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
             service.startActivity(intent, options)
             true
-        }.getOrElse { windowFailure("FOV 설정 열기 실패"); false }
+        }.getOrElse {
+            android.util.Log.e(logTag,"FOV settings launch failed",it)
+            windowFailure("FOV 설정 열기 실패: "+it.javaClass.simpleName)
+            false
+        }
     }
 
     override fun reapplyFovZones(): Boolean {
@@ -989,7 +995,15 @@ class RemoteDexController(
         }
         withActionCursor(s, name) { point, source, decor ->
             if (!live()) { finish(); return@withActionCursor }
-            val ref = windows.refAt(s, point?.first, point?.second)
+            if (point == null || (work != null && !work.contains(point.first,point.second))) {
+                finish("창 제어: 커서를 실제 앱 창 안에 놓으세요 (독/바탕화면 제외)")
+                return@withActionCursor
+            }
+            val ref = windows.refAt(s,point.first,point.second)
+            if (ref == null) {
+                finish("창 제어: 커서 아래 대상 앱을 확인할 수 없음")
+                return@withActionCursor
+            }
             val bridge = shellBridge()
             fun captionFallback(reason: String, task: DexTasks.Task? = null, expected: DexTasks.Bounds? = null) {
                 if (!live()) { finish(); return }
@@ -1038,12 +1052,14 @@ class RemoteDexController(
             bridge.runCommand(DexTasks.LIST_COMMAND) listResult@{ code, output ->
                 if (!live()) { finish(); return@listResult }
                 val snapshot = DexTasks.snapshot(output)
-                val wb = ref?.bounds?.let { DexTasks.Bounds(it.left, it.top, it.right, it.bottom) }
+                val wb = ref.bounds.let { DexTasks.Bounds(it.left,it.top,it.right,it.bottom) }
                 val task = if (code == 0 && snapshot.completeFor(s.displayId))
-                    DexTasks.selectWindowTask(snapshot.tasks, s.displayId, point?.first, point?.second, wb, ref?.packageName) else null
+                    DexTasks.selectWindowTask(snapshot.tasks,s.displayId,point.first,point.second,wb,ref.packageName)
+                        ?.takeIf { it.bounds.contains(point.first,point.second) && it.component.substringBefore('/') == ref.packageName }
+                    else null
                 if (task == null) {
                     logAction("$name no unambiguous task display=${s.displayId} exit=$code window=$wb")
-                    captionFallback("task lookup unavailable or ambiguous")
+                    finish("창 제어: 작업 ID 매칭 실패 · 다른 창에 명령하지 않음")
                     return@listResult
                 }
                 val maximized = DexTasks.isMaximized(task.bounds,full,work)
@@ -1052,14 +1068,18 @@ class RemoteDexController(
                     return@listResult
                 }
                 val key = s.displayId to task.id
-                val expected = if (close) null else DexTasks.toggleWorkBounds(task.bounds,full,work,restoreBounds[key])
+                // Restore the predecessor's hardware-tested full-display resize for this
+                // explicit button. FOV tiling still reserves the work area.
+                val expected = if (close) null else if (maximized)
+                    DexTasks.toggleWorkBounds(full,full,work,restoreBounds[key])
+                else full
                 val command = if (expected == null) DexTasks.removeCommand(task.id) else DexTasks.resizeCommand(task.id, expected)
                 logAction("$name point=$point ($source) task=${task.id} ${task.component} ${task.bounds} -> $expected")
                 bridge.runCommand(command) commandResult@{ exit, out ->
                     if (!live()) { finish(); return@commandResult }
                     logAction("$name command exit=$exit ${out.trim().take(240)}; verifying")
-                    if (exit == RemoteShellBridge.COMMAND_NOT_RUN) {
-                        captionFallback("shell command not run", task, expected)
+                    if (exit != 0) {
+                        finish("창 제어 명령 실패 (exit=$exit) · 자동 캡션 탭 하지 않음")
                         return@commandResult
                     }
                     fun verify(retry: Boolean) {
@@ -1067,8 +1087,13 @@ class RemoteDexController(
                         bridge.runCommand(DexTasks.LIST_COMMAND) readResult@{ readExit, readOut ->
                             if (!live()) { finish(); return@readResult }
                             val report = DexTasks.snapshot(readOut)
-                            val result = if (readExit == 0) DexTasks.readback(task, expected, report)
+                            var result = if (readExit == 0) DexTasks.readback(task,expected,report)
                                 else DexTasks.Readback.UNKNOWN
+                            if (!close && !maximized && work != null && readExit == 0 &&
+                                DexTasks.readback(task,work,report)==DexTasks.Readback.APPLIED) {
+                                result = DexTasks.Readback.APPLIED
+                                logAction("$name system clamped full resize to work area")
+                            }
                             logAction("$name task=${task.id} readback=$result exit=$readExit")
                             when (result) {
                                 DexTasks.Readback.APPLIED -> {
@@ -1078,9 +1103,7 @@ class RemoteDexController(
                                     finish()
                                 }
                                 DexTasks.Readback.UNCHANGED -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
-                                    else if (!close && work != null)
-                                        finish("창 크기 변경 미확인: 작업 표시줄 보존을 위해 추가 캡션 탭 하지 않음")
-                                    else captionFallback("task unchanged after command", task, expected)
+                                    else finish("창 제어 결과 미확인 · 다른 동작으로 대체하지 않음")
                                 DexTasks.Readback.UNKNOWN -> if (retry) mainHandler.postDelayed({ verify(false) }, 400L)
                                     else finish("창 제어 결과 확인 불가: 작업 목록을 읽지 못함")
                                 DexTasks.Readback.OTHER_CHANGE -> finish("창 제어 결과 확인 불가: 창 상태가 예상과 다름")

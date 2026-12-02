@@ -164,7 +164,8 @@ internal class FovZoneRunner(
         read { report ->
             if (apps(report).map { it.id }.toSet() != plan.map { it.task.id }.toSet() ||
                 same(report,p.task)?.bounds != p.bounds) { finish("GEOMETRY_CHANGED · 복원 필요"); return@read }
-            call(DexTasks.focusCommand(p.task.id)) { code, _ ->
+            call(DexTasks.focusCommand(p.task.id)) { code, output ->
+                log("FOCUS task=${p.task.id} exit=$code output=${output.trim().take(300)}")
                 if (code != 0) { focusUnavailable = true; verifyFinal(plan); return@call }
                 later(150) { focusNext(plan,order,index+1) }
             }
@@ -177,7 +178,9 @@ internal class FovZoneRunner(
                 finish("GEOMETRY_CHANGED · 복원 필요"); return@read
             }
             val actual = plan.map { same(report,it.task)!! }
-            val ok = FovZones.orderVerified(plan,layers(actual))
+            val measuredLayers = layers(actual)
+            log("FINAL layers=$measuredLayers")
+            val ok = FovZones.orderVerified(plan,measuredLayers)
             finish(when {
                 focusUnavailable -> "BOUNDS_VERIFIED · Z_ORDER_UNAVAILABLE"
                 !ok -> "BOUNDS_VERIFIED · Z_ORDER_UNVERIFIED"

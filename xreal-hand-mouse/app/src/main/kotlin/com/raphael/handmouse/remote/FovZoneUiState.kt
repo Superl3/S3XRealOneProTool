@@ -15,8 +15,12 @@ internal object FovZoneUiState {
     private val listeners = linkedSetOf<(State)->Unit>()
     fun update(change: (State)->State) {
         value = change(value)
-        listeners.toList().forEach { it(value) }
+        listeners.toList().forEach { listener -> notify(listener) }
     }
-    fun observe(listener: (State)->Unit) { listeners.add(listener); listener(value) }
+    private fun notify(listener: (State)->Unit) {
+        try { listener(value) }
+        catch (e: Exception) { android.util.Log.e("DexFovZones","FOV settings observer failed",e) }
+    }
+    fun observe(listener: (State)->Unit) { listeners.add(listener); notify(listener) }
     fun remove(listener: (State)->Unit) { listeners.remove(listener) }
 }
