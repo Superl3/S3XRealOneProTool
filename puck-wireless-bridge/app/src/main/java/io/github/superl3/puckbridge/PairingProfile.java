@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class PairingProfile {
     final String ssid, pass, token, host;
     PairingProfile(String ssid, String pass, String token, String host) {
-        if (!ssid.matches("DIRECT-PB-Puck-[0-9a-f]{8}") || !pass.matches("[0-9a-f]{32}")
+        if (!ssid.matches("DIRECT-PB-Puck-(?:[0-9a-f]{4}|[0-9a-f]{8})") || !pass.matches("(?:[0-9]{10}|[0-9a-f]{32})")
                 || !token.matches("[0-9a-f]{48}") || !privateIpv4(host))
             throw new IllegalArgumentException("Invalid bridge profile");
         this.ssid=ssid; this.pass=pass; this.token=token; this.host=host;
@@ -30,12 +30,15 @@ final class PairingProfile {
         return a==10 || (a==192 && b==168) || (a==172 && b>=16 && b<=31);
     }
     PairingProfile withHost(String ip) { return new PairingProfile(ssid,pass,token,ip); }
-    String code() { return "PB1:"+ssid+":"+pass+":"+token+":"+host; }
+    boolean legacy() { return pass.length()==32; }
+    String code() { return (legacy()?"PB1:":"PB2:")+ssid+":"+pass+":"+token+":"+host; }
     static PairingProfile parse(String code) {
         if (code==null || code.length()>160) throw new IllegalArgumentException("Invalid pairing code");
         String[] p=code.trim().split(":",-1);
-        if(p.length!=5 || !p[0].equals("PB1")) throw new IllegalArgumentException("Invalid pairing code");
-        return new PairingProfile(p[1],p[2],p[3],p[4]);
+        if(p.length!=5 || !(p[0].equals("PB1")||p[0].equals("PB2"))) throw new IllegalArgumentException("Invalid pairing code");
+        PairingProfile profile=new PairingProfile(p[1],p[2],p[3],p[4]);
+        if(profile.legacy()!=p[0].equals("PB1"))throw new IllegalArgumentException("Profile version mismatch");
+        return profile;
     }
     private static String random(int n) {
         byte[] bytes=new byte[n]; new SecureRandom().nextBytes(bytes);
@@ -43,7 +46,11 @@ final class PairingProfile {
         for(byte b:bytes) s.append(String.format(Locale.ROOT,"%02x",b&255));
         return s.toString();
     }
-    static PairingProfile fresh() { return new PairingProfile("DIRECT-PB-Puck-"+random(4),random(16),random(24),"192.168.49.1"); }
+    static PairingProfile fresh() {
+        SecureRandom rng=new SecureRandom();StringBuilder digits=new StringBuilder();
+        for(int i=0;i<10;i++)digits.append(rng.nextInt(10));
+        return new PairingProfile("DIRECT-PB-Puck-"+random(2),digits.toString(),random(24),"192.168.49.1");
+    }
     private static SecretKey key() throws Exception {
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
         if(ks.containsAlias("puckbridge-pair-v1")) return (SecretKey)ks.getKey("puckbridge-pair-v1",null);

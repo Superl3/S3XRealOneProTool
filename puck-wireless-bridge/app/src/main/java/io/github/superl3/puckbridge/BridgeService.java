@@ -53,7 +53,7 @@ public final class BridgeService extends Service {
             .addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).build());
         try {
             profile=PairingProfile.load(this,"phone");
-            if(profile==null){profile=PairingProfile.fresh(); PairingProfile.save(this,"phone",profile);}
+            if(profile==null||profile.legacy()){profile=PairingProfile.fresh(); PairingProfile.save(this,"phone",profile);}
             keepAwake=i!=null && i.getBooleanExtra("awake",false);
             prefer5=i!=null && i.getBooleanExtra("prefer5",false);
             if(keepAwake){
@@ -187,7 +187,7 @@ public final class BridgeService extends Service {
             });
             PairingProfile current=profile.withHost(local.getHostAddress());
             pairingCode=current.code();
-            config="Wi-Fi: "+current.ssid+"\nWi-Fi password: "+current.pass+"\nSOCKS5: "+current.host+":1080\nUser: puck\nPassword: "+current.token;
+            config="Wi-Fi: "+current.ssid+"\n비밀번호: "+current.pass;
             status="Relay listening | "+frequency+" MHz | PUCK internet not verified";
             if(wake!=null&&!wake.isHeld())wake.acquire(30*60*1000L);
         }catch(Exception e){dropRelay("Relay bind failed; retrying: "+e.getClass().getSimpleName());}
