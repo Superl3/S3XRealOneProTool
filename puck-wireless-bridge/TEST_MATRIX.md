@@ -1,4 +1,4 @@
-# Real-device acceptance matrix (0.2 alpha)
+# Real-device acceptance matrix (0.3 alpha)
 Record phone/Puck Android build, APK SHA, transport, redacted status and outcome. Never record pairing code/password, Bluetooth MAC or personal traffic. Use wireless ADB only if already configured, no USB required for operation.
 
 | ID | Test | PASS criterion | Initial state |
@@ -21,3 +21,13 @@ Record phone/Puck Android build, APK SHA, transport, redacted status and outcome
 | A16 | Battery | same 30-minute workload at same brightness/radio settings, record battery level and temperature vs hotspot | NOT_RUN |
 
 For A15/A16 do not report theoretical speeds as measured values. Record packet loss, stalls, reconnect time and p95 latency. Distinguish transport link, TCP CONNECT probe, Android VPN establishment, DNS, non-browser TCP and UDP successes. If no physical devices are available report NOT_RUN, never substitute CI results.
+
+## Performance-first decision gates (provisional, not measured)
+
+Compare 0.2, 0.3 auto-band and 0.3 prefer-5GHz, against ordinary Android hotspot as a reference only if permitted and PAN if available. Same phone/Puck, location, carrier, signal, workloads, app/codec, brightness, thermal starting range; randomize order. Record actual group MHz and screen-off behavior. At least three repeats per variant.
+
+- Idle 30 min: battery %/mAh if exposed, CPU time/wakeups, transmitted bytes, wake-lock state; 0.3 must generate zero scheduled external health connections. Compare with 0.2.
+- Active 30 min: fixed-rate 1080p streaming or controlled equivalent; record stalls, frame drops, p50/p95 end-to-end RTT, loss, throughput, energy and temperature. Keep wake lock off initially.
+- 3 x 60 s downstream and upstream tests: use the same authorized Internet test endpoint; report medians and p95 latency under load. Aim for at least 80% of hotspot throughput and <= 10 ms additional median RTT in controlled same-location comparison, as provisional goals rather than promises.
+- Recovery: five cellular and five Wi-Fi interruption cycles, measure time until a fresh HTTPS request succeeds, note any permission prompts. No unintended uplink fallback. If wake-lock-off fails screen-off, retest with the bounded opt-in lock rather than enabling it by default.
+- Release decision: do not trade stability or idle energy for an unmeasured speed improvement. No production release until A01–A16 hardware results and benchmark evidence are attached.

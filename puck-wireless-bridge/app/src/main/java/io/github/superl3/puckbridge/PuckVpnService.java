@@ -21,7 +21,7 @@ public final class PuckVpnService extends VpnService {
     private ParcelFileDescriptor tun;
     private boolean stopping, started, probing, manual, foreground;
     private int generation;
-    private int failedProbes;
+    private int failedProbes, wifiRetries;
     private long lastRx;
     private Network bound;
     private final Runnable healthTask=this::healthCheck;
@@ -71,7 +71,7 @@ public final class PuckVpnService extends VpnService {
             @android.annotation.TargetApi(31) WifiCallback(int flags){super(flags);}
             private void selected(Network n){
                 if(stopping||epoch!=generation||n.equals(wifi))return;
-                wifi=n;failedProbes=0;probe();
+                wifi=n;failedProbes=0;wifiRetries=0;probe();
             }
             @Override public void onAvailable(Network n){
                 if(!manual)main.post(()->selected(n));
@@ -92,7 +92,7 @@ public final class PuckVpnService extends VpnService {
                 if(stopping||epoch!=generation)return;
                 publish("Wi-Fi request unavailable; approve connection or use manual Wi-Fi");
                 if(!started)finish("Wi-Fi unavailable; use manual connection or retry");
-                else main.postDelayed(()->{if(!stopping&&epoch==generation&&wifi==null)requestWifi();},15000);
+                else main.postDelayed(()->{if(!stopping&&epoch==generation&&wifi==null)requestWifi();},Math.min(120000,15000L << Math.min(wifiRetries++,3)));
             });}
         }
         callback=Build.VERSION.SDK_INT>=31&&manual?new WifiCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO):new WifiCallback();
@@ -109,7 +109,8 @@ public final class PuckVpnService extends VpnService {
         return ("\""+profile.ssid+"\"").equals(info.getSSID())||profile.ssid.equals(info.getSSID());
     }
     private void probe(){
-        if(stopping||probing||wifi==null)return;
+        if(stopping||wifi==null)return;
+        if(probing){scheduleHealth(1000);return;}
         Network target=wifi;
         int epoch=generation;
         probing=true;
@@ -119,7 +120,8 @@ public final class PuckVpnService extends VpnService {
             long result=ms;
             main.post(()->{
                 probing=false;
-                if(stopping||epoch!=generation||!target.equals(wifi))return;
+                if(stopping)return;
+                if(epoch!=generation||!target.equals(wifi)){if(wifi!=null)scheduleHealth(0);return;}
                 if(result<0){
                     failedProbes++;publish("Phone relay unavailable; retrying ("+failedProbes+")");
                     scheduleHealth(Math.min(60000,2000L << Math.min(failedProbes-1,5)));return;

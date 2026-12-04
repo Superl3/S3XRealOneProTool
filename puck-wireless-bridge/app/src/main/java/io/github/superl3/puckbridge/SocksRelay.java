@@ -14,6 +14,7 @@ final class SocksRelay implements Closeable {
         InetAddress resolve(String host) throws IOException;
         Socket connect(InetAddress address, int port) throws IOException;
         DatagramSocket udp() throws IOException;
+        default Socket connectHost(String host,int port) throws IOException { return connect(resolve(host),port); }
     }
     private final ServerSocket server;
     private final InetAddress local;
@@ -136,7 +137,7 @@ final class SocksRelay implements Closeable {
         Socket upstream;
         try {
             if (t.port == 0) throw new IOException("invalid port");
-            upstream = track(dialer.connect(dialer.resolve(t.host), t.port));
+            upstream = track(dialer.connectHost(t.host,t.port));
         } catch (IOException e) { reply(out, 4, local, 0); errors.incrementAndGet(); return; }
         try {
             // A quiet direction is not an idle TCP connection. Let the client engine manage idle timeouts.
@@ -246,7 +247,7 @@ final class SocksRelay implements Closeable {
                         long now = System.nanoTime();
                         InetSocketAddress dst;
                         if (cachedHeader != null && cachedHeader.length == header && now < cacheUntil
-                                && Arrays.equals(cachedHeader, 0, header, buffer, 0, header)) {
+                                && sameHeader(cachedHeader, buffer, header)) {
                             dst = cachedDst;
                         } else {
                             DataInputStream in = new DataInputStream(new ByteArrayInputStream(buffer, 3, header - 3));
@@ -300,6 +301,11 @@ final class SocksRelay implements Closeable {
                 }
             } catch (IOException ignored) {} finally { stop(); }
         }
+    }
+    static boolean sameHeader(byte[] cached,byte[] packet,int length) {
+        if(cached.length!=length||packet.length<length)return false;
+        for(int i=0;i<length;i++)if(cached[i]!=packet[i])return false;
+        return true;
     }
     static int udpHeaderLength(byte[] b, int length) {
         if (length < 4 || length > b.length || b[0] != 0 || b[1] != 0 || b[2] != 0) return -1;

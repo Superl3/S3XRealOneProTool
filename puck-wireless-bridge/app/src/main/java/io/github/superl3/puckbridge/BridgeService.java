@@ -26,13 +26,12 @@ public final class BridgeService extends Service {
     private boolean stopping, validated, creating, keepAwake;
     private long retryAfter;
     private int retries, frequency;
-    private boolean prefer5, registered, polling, p2pEnabled = true;
+    private boolean prefer5, registered, polling;
+    private int pollEpoch;
     private final Runnable pollTask = this::poll;
     private final BroadcastReceiver p2pEvents = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            if (WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION.equals(i.getAction())) {
-                p2pEnabled = i.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, WifiP2pManager.WIFI_P2P_STATE_ENABLED) == WifiP2pManager.WIFI_P2P_STATE_ENABLED;
-            }
+            // Broadcast is a hint only; trust the framework query, not untrusted extras.
             schedulePoll(0);
         }
     };
@@ -97,12 +96,15 @@ public final class BridgeService extends Service {
     private void poll(){
         if(stopping)return;
         if(polling){schedulePoll(1000);return;}
-        if(!p2pEnabled){dropRelay("Wi-Fi Direct disabled; waiting for system event");local=null;return;}
         polling=true;
+        int epoch=++pollEpoch;
+        handler.postDelayed(()->{
+            if(!stopping&&polling&&pollEpoch==epoch){polling=false;pollEpoch++;schedulePoll(5000);}
+        },10000);
         try{
             p2p.requestGroupInfo(channel,g->{
+                if(stopping||pollEpoch!=epoch)return;
                 polling=false;
-                if(stopping)return;
                 boolean ours=g!=null && g.isGroupOwner() && profile.ssid.equals(g.getNetworkName());
                 if(ours){
                     creating=false; retries=0; frequency=g.getFrequency();
@@ -117,7 +119,7 @@ public final class BridgeService extends Service {
                         maybeStart();
                     }else{
                         p2p.requestConnectionInfo(channel,info->{
-                            if(stopping || info==null || !info.groupFormed || !info.isGroupOwner
+                            if(stopping || pollEpoch!=epoch || info==null || !info.groupFormed || !info.isGroupOwner
                                     || !(info.groupOwnerAddress instanceof Inet4Address)
                                     || !PairingProfile.privateIpv4(info.groupOwnerAddress.getHostAddress()))return;
                             if(!info.groupOwnerAddress.equals(local)){dropRelay("Group address changed");local=info.groupOwnerAddress;}
@@ -160,6 +162,22 @@ public final class BridgeService extends Service {
                     Socket s=network.getSocketFactory().createSocket();
                     try{s.connect(new InetSocketAddress(ip,port),10000);return s;}
                     catch(IOException|RuntimeException e){s.close();throw e;}
+                }
+                @Override public Socket connectHost(String host,int port)throws IOException{
+                    InetAddress[] choices=network.getAllByName(host);
+                    long deadline=SystemClock.elapsedRealtime()+9000;
+                    IOException failure=new IOException("No public reachable address");
+                    int attempts=0;
+                    for(InetAddress ip:choices){
+                        if(!SocksRelay.publicDestination(ip))continue;
+                        long remaining=deadline-SystemClock.elapsedRealtime();
+                        if(remaining<=0||attempts++>=3)break;
+                        Socket s=network.getSocketFactory().createSocket();
+                        try{s.connect(new InetSocketAddress(ip,port),(int)Math.min(3000,remaining));return s;}
+                        catch(IOException e){failure=e;s.close();}
+                        catch(RuntimeException e){s.close();throw e;}
+                    }
+                    throw failure;
                 }
                 @Override public DatagramSocket udp()throws IOException{
                     DatagramSocket d=new DatagramSocket(null);
