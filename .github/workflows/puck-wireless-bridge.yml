@@ -1,0 +1,42 @@
+name: Puck Wireless Bridge
+on:
+  push:
+    branches: [experiment/puck-wireless-bridge]
+    paths: ['puck-wireless-bridge/**', '.github/workflows/puck-wireless-bridge.yml']
+  pull_request:
+    paths: ['puck-wireless-bridge/**', '.github/workflows/puck-wireless-bridge.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: puck-wireless-bridge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Puck-Wireless-Bridge-debug
+          path: puck-wireless-bridge/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Puck-Wireless-Bridge-tests
+          path: puck-wireless-bridge/app/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
