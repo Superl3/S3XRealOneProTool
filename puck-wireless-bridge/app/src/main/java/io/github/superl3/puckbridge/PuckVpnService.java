@@ -84,7 +84,15 @@ public final class PuckVpnService extends VpnService {
                 if(manual)main.post(()->{
                     if(stopping||epoch!=generation)return;
                     if(WifiIdentity.matches(PuckVpnService.this,n,caps,profile.ssid))selected(n);
-                    else if(n.equals(wifi)){finish("Paired Wi-Fi identity changed; reconnect explicitly");}
+                    else if(n.equals(wifi)&&caps.getTransportInfo() instanceof WifiInfo&&!WifiIdentity.redacted(((WifiInfo)caps.getTransportInfo()).getSSID())){
+                        finish("Paired Wi-Fi identity changed; reconnect explicitly");
+                    }
+                });
+            }
+            @Override public void onLinkPropertiesChanged(Network n,LinkProperties lp){
+                if(manual)main.post(()->{
+                    if(stopping||epoch!=generation)return;
+                    if(WifiIdentity.matches(PuckVpnService.this,n,cm.getNetworkCapabilities(n),profile.ssid))selected(n);
                 });
             }
             @Override public void onLost(Network n){main.post(()->{

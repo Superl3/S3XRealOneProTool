@@ -21,6 +21,7 @@ public final class BridgeService extends Service {
     private WifiP2pManager.Channel channel;
     private Network mobile;
     private PairingProfile profile;
+    private String legacySsid;
     private InetAddress local;
     private PowerManager.WakeLock wake;
     private boolean stopping, validated, creating, keepAwake;
@@ -53,7 +54,10 @@ public final class BridgeService extends Service {
             .addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).build());
         try {
             profile=PairingProfile.load(this,"phone");
-            if(profile==null||profile.legacy()){profile=PairingProfile.fresh(); PairingProfile.save(this,"phone",profile);}
+            if(profile==null||profile.legacy()){
+                if(profile!=null)legacySsid=profile.ssid;
+                profile=PairingProfile.fresh(); PairingProfile.save(this,"phone",profile);
+            }
             keepAwake=i!=null && i.getBooleanExtra("awake",false);
             prefer5=i!=null && i.getBooleanExtra("prefer5",false);
             if(keepAwake){
@@ -128,7 +132,13 @@ public final class BridgeService extends Service {
                     }
                 }else{
                     if(local!=null || relay!=null){dropRelay("Group lost; recovering");local=null;}
-                    if(g!=null){status="Other P2P group active; disconnect it manually"; }
+                    if(g!=null&&g.isGroupOwner()&&legacySsid!=null&&legacySsid.equals(g.getNetworkName())){
+                        legacySsid=null;status="Removing previous bridge group";
+                        p2p.removeGroup(channel,new WifiP2pManager.ActionListener(){
+                            @Override public void onSuccess(){schedulePoll(1000);}
+                            @Override public void onFailure(int reason){schedulePoll(2000);}
+                        });
+                    }else if(g!=null){status="Other P2P group active; disconnect it manually"; }
                     else if(!creating && SystemClock.elapsedRealtime()>=retryAfter)createGroup();
                 }
                 if(!stopping) schedulePoll(relay!=null?60000:local!=null&&!validated?60000:Math.max(2000,Math.min(30000,retryAfter-SystemClock.elapsedRealtime())));

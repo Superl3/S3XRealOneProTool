@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
     private final BluetoothPairing bt=new BluetoothPairing();
     private String role="", vpnState="idle", vpnDetail="", pairingMessage="", flowMessage="";
     private boolean connecting, resumed, external, autoOpenWifi, btOffer, advancedDirect, observerRegistered;
+    private boolean pendingSetup, pendingConsent;
     private int pendingAction;
     private long oldBytes,oldTime;
     private SocksRelay oldRelay;
@@ -35,6 +36,7 @@ public final class MainActivity extends Activity {
     private ConnectivityManager.NetworkCallback observer;
     private SharedPreferences settings;
     private boolean lastVpnRunning;
+    private long startingVpnUntil;
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(!"puck".equals(role))return;
@@ -44,8 +46,8 @@ public final class MainActivity extends Activity {
                 connecting=true;advancedDirect=false;flowMessage="자동 연결 실패 · 저장된 Wi-Fi로 전환합니다";
                 if(resumed&&!external)ui.post(()->{if(resumed&&connecting&&!external)saveOrOpenWifi(false);});
             }
-            if("connected".equals(vpnState)){connecting=false;flowMessage="";}
-            if("stopped".equals(vpnState)){connecting=false;flowMessage="";}
+            if("connected".equals(vpnState)){connecting=false;startingVpnUntil=0;flowMessage="";}
+            if("stopped".equals(vpnState)){connecting=false;startingVpnUntil=0;flowMessage="연결 중단 · 설정의 진단 정보를 확인할 수 있습니다."; }
             refresh();
         }
     };
@@ -57,12 +59,12 @@ public final class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         settings=getSharedPreferences("ui",0);cm=getSystemService(ConnectivityManager.class);
         role=settings.getString("role","");
-        if(saved!=null){connecting=saved.getBoolean("connecting");external=saved.getBoolean("external");advancedDirect=saved.getBoolean("direct");flowMessage=saved.getString("flow","");autoOpenWifi=saved.getBoolean("autoOpen");pendingAction=saved.getInt("permissionAction");btOffer=saved.getBoolean("btOffer");}
+        if(saved!=null){connecting=saved.getBoolean("connecting");external=saved.getBoolean("external");advancedDirect=saved.getBoolean("direct");flowMessage=saved.getString("flow","");autoOpenWifi=saved.getBoolean("autoOpen");pendingAction=saved.getInt("permissionAction");btOffer=saved.getBoolean("btOffer");pendingSetup=saved.getBoolean("pendingSetup");pendingConsent=saved.getBoolean("pendingConsent");}
         loadProfile();render();
     }
     @Override protected void onSaveInstanceState(Bundle b){
         b.putBoolean("connecting",connecting);b.putBoolean("external",external);b.putBoolean("direct",advancedDirect);
-        b.putBoolean("autoOpen",autoOpenWifi);b.putString("flow",flowMessage);b.putInt("permissionAction",pendingAction);b.putBoolean("btOffer",btOffer);
+        b.putBoolean("autoOpen",autoOpenWifi);b.putBoolean("pendingSetup",pendingSetup);b.putBoolean("pendingConsent",pendingConsent);b.putString("flow",flowMessage);b.putInt("permissionAction",pendingAction);b.putBoolean("btOffer",btOffer);
         super.onSaveInstanceState(b);
     }
     private void loadProfile(){
@@ -109,7 +111,7 @@ public final class MainActivity extends Activity {
     private void chooseRole(String selected){
         settings.edit().putString("role",selected).apply();role=selected;
         connecting=false;external=false;flowMessage="";pairingMessage="";vpnState="idle";vpnDetail="";
-        loadProfile();render();
+        loadProfile();render();if(resumed)observeWifi();
     }
     private void refresh(){
         if(state==null)return;
@@ -126,7 +128,7 @@ public final class MainActivity extends Activity {
             wifiInfo.setText(ready?BridgeService.config:"");wifiInfo.setVisibility(ready?View.VISIBLE:View.GONE);
             note.setText(pairingMessage);
         }else{
-            boolean active=isVpnRunning();
+            boolean active=isVpnRunning()||SystemClock.elapsedRealtime()<startingVpnUntil;
             if(lastVpnRunning&&!active&&!connecting&&!"stopped".equals(vpnState)){vpnState="stopped";}
             lastVpnRunning=active;
             if(profile==null){state.setText("휴대폰 연결 필요");detail.setText("휴대폰에서 공유 시작 → PUCK 페어링");main.setText("휴대폰 페어링");}
@@ -155,8 +157,8 @@ public final class MainActivity extends Activity {
         if("phone".equals(role)){
             if(BridgeService.running){bt.cancel();BridgeService.status="Stopped";stopService(new Intent(this,BridgeService.class));pairingMessage="";refresh();}
             else permissions(1);
-        }else if(connecting||isVpnRunning()){
-            connecting=false;external=false;autoOpenWifi=false;advancedDirect=false;flowMessage="";stopService(new Intent(this,PuckVpnService.class));
+        }else if(connecting||isVpnRunning()||SystemClock.elapsedRealtime()<startingVpnUntil){
+            connecting=false;external=false;autoOpenWifi=false;pendingSetup=false;pendingConsent=false;advancedDirect=false;flowMessage="";stopService(new Intent(this,PuckVpnService.class));startingVpnUntil=0;
             vpnState="stopped";refresh();
         }else if(profile==null)bluetoothPermission(false);
         else {advancedDirect=false;permissions(2);}
@@ -165,7 +167,9 @@ public final class MainActivity extends Activity {
         pendingAction=action;
         if(action==3||action==4){bluetoothPermission(action==3);return;}
         String wifi=Build.VERSION.SDK_INT>=33?Manifest.permission.NEARBY_WIFI_DEVICES:Manifest.permission.ACCESS_FINE_LOCATION;
-        if(checkSelfPermission(wifi)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{wifi},PERM_WIFI);return;}
+        if(checkSelfPermission(wifi)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(Build.VERSION.SDK_INT>=33?new String[]{wifi}:new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},PERM_WIFI);return;
+        }
         if(action==2&&!advancedDirect&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},PERM_LOCATION);return;
         }
@@ -183,11 +187,17 @@ public final class MainActivity extends Activity {
         }else{
             if(profile==null||BridgeService.running)return;
             connecting=true;flowMessage="Wi-Fi 연결 확인 중";vpnState="idle";refresh();
-            if(advancedDirect){requestVpn(false);return;}
-            if(!ensureLocation())return;
-            if(WifiIdentity.joined(this,profile.ssid))checkConnection();
-            else saveOrOpenWifi(false);
+            if(!resumed){pendingSetup=true;return;}
+            beginSetup();
         }
+    }
+    private void beginSetup(){
+        pendingSetup=false;
+        if(!connecting||profile==null)return;
+        if(advancedDirect){requestVpn(false);return;}
+        if(!ensureLocation())return;
+        if(WifiIdentity.joined(this,profile.ssid))checkConnection();
+        else saveOrOpenWifi(false);
     }
     private boolean ensureLocation(){
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
@@ -196,6 +206,7 @@ public final class MainActivity extends Activity {
         LocationManager lm=getSystemService(LocationManager.class);
         if(lm!=null&&!lm.isLocationEnabled()){
             flowMessage="Android가 Wi-Fi 이름 확인에 위치 활성화를 요구합니다.";refresh();
+            if(!resumed){pendingSetup=true;return false;}
             try{external=true;startActivityForResult(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),LOCATION_SETTINGS);}
             catch(RuntimeException e){external=false;toast("위치 설정을 열 수 없습니다.");}
             return false;
@@ -203,7 +214,8 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void saveOrOpenWifi(boolean forceSettings){
-        if(profile==null||external||!resumed)return;
+        if(profile==null||external)return;
+        if(!resumed){pendingSetup=true;return;}
         if(WifiIdentity.joined(this,profile.ssid)){checkConnection();return;}
         if(!forceSettings&&Build.VERSION.SDK_INT>=30&&!profile.ssid.equals(settings.getString("savedWifi",""))){
             try{
@@ -242,9 +254,9 @@ public final class MainActivity extends Activity {
     }
     private void startVpn(boolean manual){
         if(profile==null)return;
-        connecting=false;vpnState=manual?"wifi_wait":"wifi_request";flowMessage="";
+        pendingConsent=false;connecting=false;vpnState=manual?"wifi_wait":"wifi_request";flowMessage="";startingVpnUntil=SystemClock.elapsedRealtime()+5000;
         try{startForegroundService(new Intent(this,PuckVpnService.class).putExtra("pair",profile.code()).putExtra("manual",manual));lastVpnRunning=true;}
-        catch(RuntimeException e){vpnState="stopped";flowMessage="VPN 시작 실패";}
+        catch(RuntimeException e){startingVpnUntil=0;vpnState="stopped";flowMessage="VPN 시작 실패";}
         refresh();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -260,9 +272,13 @@ public final class MainActivity extends Activity {
                 autoOpenWifi=true;
             }else{flowMessage=result==RESULT_CANCELED?"Wi-Fi 저장이 취소되었습니다. Wi-Fi 연결 설정에서 다시 시도하세요.":"자동 저장 실패. Wi-Fi 연결 설정에서 표시된 비밀번호로 연결하세요.";}
         }else if(request==WIFI_SETTINGS){flowMessage="Wi-Fi 연결을 확인합니다. 연결되지 않았다면 Wi-Fi 연결 설정을 다시 누르세요.";}
-        else if(request==LOCATION_SETTINGS){if(connecting){ui.post(()->{if(resumed&&connecting&&ensureLocation())saveOrOpenWifi(false);});}}
+        else if(request==LOCATION_SETTINGS){
+            LocationManager lm=getSystemService(LocationManager.class);
+            if(connecting&&lm!=null&&lm.isLocationEnabled())pendingSetup=true;
+            else{connecting=false;flowMessage="Wi-Fi 확인에 위치 활성화가 필요합니다. 연결 버튼으로 다시 시도하세요.";}
+        }
         else if(request==VPN_CONSENT){
-            if(result==RESULT_OK&&connecting)startVpn(!advancedDirect);
+            if(result==RESULT_OK&&connecting){if(resumed)startVpn(!advancedDirect);else pendingConsent=true;}
             else{connecting=false;flowMessage="VPN 승인이 취소되었습니다.";}
         }
         refresh();
@@ -320,7 +336,7 @@ public final class MainActivity extends Activity {
             }else{
                 if(n==0)bluetoothPermission(false);
                 else if(n==1)manualProfile();
-                else if(n==2){if(profile==null){toast("먼저 페어링하세요.");return;}settings.edit().remove("savedWifi").apply();advancedDirect=false;permissions(2);}
+                else if(n==2){if(profile==null){toast("먼저 페어링하세요.");return;}if(isVpnRunning()){toast("VPN 연결을 먼저 끊으세요.");return;}settings.edit().remove("savedWifi").apply();advancedDirect=false;permissions(2);}
                 else if(n==3){if(profile==null||isVpnRunning()){toast("페어링하고 기존 VPN을 끊으세요.");return;}advancedDirect=true;permissions(2);}
                 else if(n==4)new AlertDialog.Builder(this).setTitle("Bluetooth PAN").setItems(new String[]{"Bluetooth 설정","테더링 설정","PAN 인터넷 검사"},(x,y)->{if(y==0)open(Settings.ACTION_BLUETOOTH_SETTINGS);else if(y==1)open(Settings.ACTION_WIRELESS_SETTINGS);else testPan();}).show();
                 else if(n==5)diagnostics();else switchRole();
@@ -387,9 +403,11 @@ public final class MainActivity extends Activity {
         else registerReceiver(receiver,f,PuckVpnService.STATUS_PERMISSION,null);}
     @Override protected void onResume(){
         super.onResume();resumed=true;observeWifi();
+        if(pendingConsent&&connecting){startVpn(!advancedDirect);}
+        else if(pendingSetup&&connecting&&!external){beginSetup();}
         if("puck".equals(role)&&isVpnRunning())try{startService(new Intent(this,PuckVpnService.class).setAction(PuckVpnService.ACTION_QUERY));}catch(RuntimeException ignored){}
         ui.removeCallbacks(refreshTask);ui.post(refreshTask);
-        if(autoOpenWifi){autoOpenWifi=false;ui.postDelayed(()->{if(resumed&&connecting&&!external){if(WifiIdentity.joined(this,profile.ssid))onJoined();else openWifiSettings();}},1800);}
+        if(autoOpenWifi){autoOpenWifi=false;ui.postDelayed(()->{if(resumed&&connecting&&!external&&profile!=null){if(WifiIdentity.joined(this,profile.ssid))onJoined();else openWifiSettings();}},1800);}
     }
     @Override protected void onPause(){resumed=false;ui.removeCallbacks(refreshTask);if(observerRegistered){try{cm.unregisterNetworkCallback(observer);}catch(RuntimeException ignored){}observerRegistered=false;}super.onPause();}
     @Override protected void onStop(){bt.cancel();unregisterReceiver(receiver);super.onStop();}
