@@ -1,0 +1,84 @@
+name: Puck Wireless Bridge
+on:
+  push:
+    branches: [experiment/puck-wireless-bridge]
+    paths: ['puck-wireless-bridge/**', '.github/workflows/puck-wireless-bridge.yml']
+  pull_request:
+    paths: ['puck-wireless-bridge/**', '.github/workflows/puck-wireless-bridge.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: puck-wireless-bridge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Ensure Android SDK 35
+        id: sdk
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [[ -f "$sdk/platforms/android-35/android.jar" && -f "$sdk/build-tools/35.0.0/aapt2" ]]; then
+            echo "Using preinstalled SDK 35 and build-tools 35.0.0"
+          else
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$manager" ]]; then
+              manager="$(command -v sdkmanager || true)"
+            fi
+            if [[ -z "$manager" || ! -x "$manager" ]]; then
+              manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)"
+            fi
+            test -x "$manager"
+            (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -f "$sdk/build-tools/35.0.0/aapt2"
+      - name: Build pinned native VPN engine
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)"; fi
+          test -x "$manager"
+          if [[ ! -x "$sdk/ndk/29.0.14206865/ndk-build" ]]; then
+            (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+            "$manager" --sdk_root="$sdk" "ndk;29.0.14206865"
+          fi
+          bash native/build.sh
+      - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify native APK content
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('app/build/outputs/apk/debug/app-debug.apk') as z:
+              names=set(z.namelist())
+              for abi in ('arm64-v8a','armeabi-v7a','x86_64'):
+                  assert f'lib/{abi}/libhev-socks5-tunnel.so' in names, abi
+              assert 'assets/native-licenses/hev-commit.txt' in names
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Puck-Wireless-Bridge-debug
+          path: puck-wireless-bridge/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Puck-Wireless-Bridge-tests
+          path: puck-wireless-bridge/app/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
