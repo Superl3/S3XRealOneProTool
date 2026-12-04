@@ -27,7 +27,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Ensure Android SDK 35
+        id: sdk
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [[ -f "$sdk/platforms/android-35/android.jar" && -f "$sdk/build-tools/35.0.0/aapt2" ]]; then
+            echo "Using preinstalled SDK 35 and build-tools 35.0.0"
+          else
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$manager" ]]; then
+              manager="$(command -v sdkmanager || true)"
+            fi
+            if [[ -z "$manager" || ! -x "$manager" ]]; then
+              manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)"
+            fi
+            test -x "$manager"
+            (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -f "$sdk/build-tools/35.0.0/aapt2"
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
