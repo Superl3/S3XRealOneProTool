@@ -2,6 +2,8 @@ package io.github.superl3.puckbridge;
 
 import android.Manifest;
 import android.app.*;
+import android.bluetooth.*;
+import java.util.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.net.*;
@@ -17,6 +19,9 @@ public final class MainActivity extends Activity {
     private CheckBox awake, manual;
     private Button start, forget;
     private PairingProfile pending;
+    private final BluetoothPairing btPairing=new BluetoothPairing();
+    private boolean btOffer;
+    private TextView btStatus;
     private int permissionAction;
     private long lastBytes,lastTime;
     private SocksRelay lastRelay;
@@ -59,11 +64,14 @@ public final class MainActivity extends Activity {
             if(Build.VERSION.SDK_INT>=33){PersistableBundle extras=new PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);data.getDescription().setExtras(extras);}
             clip.setPrimaryClip(data);toast("Private code copied; clear clipboard after transfer");
         });
+        button(layout,"Offer pairing to bonded PUCK (60 sec)",()->bluetoothPair(true));
         title(layout,"2 / PUCK client");
         label(layout,"Enter private pairing code from the phone once. Wi-Fi connection is requested automatically; Android may require approval. Save is encrypted on this device.");
         pair=new EditText(this);pair.setSingleLine(false);pair.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         pair.setHint("PB1:DIRECT-...");layout.addView(pair);
         try{PairingProfile saved=PairingProfile.load(this,"puck");if(saved!=null)pair.setText(saved.code());}catch(Exception e){toast("Saved pairing unreadable; enter it again");}
+        button(layout,"Receive pairing from bonded phone",()->bluetoothPair(false));
+        btStatus=label(layout,"Bluetooth pairing idle");
         manual=new CheckBox(this);manual.setText("Use manually joined Wi-Fi (exact SSID must be visible)");layout.addView(manual);
         button(layout,"Wi-Fi settings",()->open(Settings.ACTION_WIFI_SETTINGS));
         button(layout,"Connect VPN / reconnect",()->permissions(2));
@@ -75,8 +83,66 @@ public final class MainActivity extends Activity {
         button(layout,"Phone tethering settings",()->open(Settings.ACTION_WIRELESS_SETTINGS));
         button(layout,"Bluetooth settings",()->open(Settings.ACTION_BLUETOOTH_SETTINGS));
         button(layout,"Refresh network diagnostics",()->showNetworks());
+        button(layout,"Test connected Bluetooth PAN internet",()->testPan());
         diagnostics=label(layout,"No network scan yet");
         setContentView(scroll);
+    }
+    private void bluetoothPair(boolean offer){
+        btOffer=offer;
+        if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},13);return;
+        }
+        if(offer&&BridgeService.pairingCode.isEmpty()){toast("Start phone bridge first");return;}
+        try{
+            BluetoothManager bm=getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter=bm==null?null:bm.getAdapter();
+            if(adapter==null||!adapter.isEnabled()){toast("Enable Bluetooth in Settings");return;}
+            ArrayList<BluetoothDevice> devices=new ArrayList<>(adapter.getBondedDevices());
+            if(devices.isEmpty()){toast("Pair the phone and PUCK in Bluetooth Settings first");return;}
+            String[] labels=new String[devices.size()];
+            for(int i=0;i<devices.size();i++){BluetoothDevice d=devices.get(i);labels[i]=String.valueOf(d.getName())+" ("+d.getAddress()+")";}
+            new AlertDialog.Builder(this).setTitle(offer?"Select your bonded PUCK":"Select your bonded phone")
+                .setItems(labels,(dialog,index)->{
+                    BluetoothDevice selected=devices.get(index);
+                    if(offer){
+                        String code=BridgeService.pairingCode;
+                        if(code.isEmpty()){toast("Phone bridge no longer ready");return;}
+                        btStatus.setText("Waiting for selected bonded device (60 sec)");
+                        btPairing.offer(adapter,selected,code,this::btResult);
+                    }else{
+                        btStatus.setText("Receiving from selected bonded device");
+                        btPairing.receive(selected,this::btResult);
+                    }
+                }).setNegativeButton("Cancel",null).show();
+        }catch(RuntimeException e){toast("Bluetooth pairing unavailable");}
+    }
+    private void btResult(String code,String message){
+        btStatus.setText(message);
+        if(code!=null)try{
+            PairingProfile profile=PairingProfile.parse(code);PairingProfile.save(this,"puck",profile);
+            pair.setText(profile.code());
+        }catch(Exception e){btStatus.setText("Received pairing could not be saved");}
+    }
+    private void testPan(){
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        Network pan=null;
+        for(Network n:cm.getAllNetworks()){
+            NetworkCapabilities c=cm.getNetworkCapabilities(n);
+            if(c!=null&&c.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)){pan=n;break;}
+        }
+        if(pan==null){diagnostics.setText("No Bluetooth PAN network exposed by firmware");return;}
+        Network chosen=pan;diagnostics.setText("Testing HTTPS through Bluetooth PAN...");
+        new Thread(()->{
+            String result;
+            java.net.HttpURLConnection conn=null;
+            try{
+                conn=(java.net.HttpURLConnection)chosen.openConnection(new java.net.URL("https://connectivitycheck.gstatic.com/generate_204"));
+                conn.setConnectTimeout(5000);conn.setReadTimeout(5000);conn.setInstanceFollowRedirects(false);
+                int code=conn.getResponseCode();result=code==204?"Bluetooth PAN HTTPS PASS (204)":"Bluetooth PAN returned HTTP "+code;
+            }catch(Exception e){result="Bluetooth PAN HTTPS failed: "+e.getClass().getSimpleName();}
+            finally{if(conn!=null)conn.disconnect();}
+            String text=result;runOnUiThread(()->diagnostics.setText(text));
+        },"PanProbe").start();
     }
     private void open(String action){try{startActivity(new Intent(action));}catch(ActivityNotFoundException e){toast("Settings unavailable on this firmware");}}
     private void showNetworks(){
@@ -133,7 +199,8 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent i){super.onActivityResult(request,result,i);if(request==20&&result==RESULT_OK)startVpn();else if(request==20)vpnStatus.setText("VPN consent denied");}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
-        if(r==11)proceed();
+        if(r==13){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)bluetoothPair(btOffer);else toast("Bluetooth permission required");}
+        else if(r==11)proceed();
         else if((r==10||r==12)&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)permissions(permissionAction);
         else toast("Wi-Fi/location permission required");
     }
@@ -143,5 +210,6 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
         handler.post(refresh);
     }
-    @Override protected void onStop(){handler.removeCallbacks(refresh);unregisterReceiver(receiver);super.onStop();}
+    @Override protected void onStop(){handler.removeCallbacks(refresh);btPairing.cancel();unregisterReceiver(receiver);super.onStop();}
+    @Override protected void onDestroy(){btPairing.destroy();super.onDestroy();}
 }

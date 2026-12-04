@@ -51,35 +51,42 @@ public final class PuckVpnService extends VpnService {
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
         if(!manual)b.setNetworkSpecifier(new WifiNetworkSpecifier.Builder().setSsid(profile.ssid).setWpa2Passphrase(profile.pass).build());
-        callback=new ConnectivityManager.NetworkCallback(){
-            @Override public void onAvailable(Network n){main.post(()->{
-                if(stopping||epoch!=generation)return;
-                if(manual && !matchesJoinedWifi(n))return;
+        class WifiCallback extends ConnectivityManager.NetworkCallback {
+            WifiCallback(){super();}
+            @android.annotation.TargetApi(31) WifiCallback(int flags){super(flags);}
+            private void selected(Network n){
+                if(stopping||epoch!=generation||n.equals(wifi))return;
                 wifi=n;failedProbes=0;probe();
-            });}
+            }
+            @Override public void onAvailable(Network n){
+                if(!manual)main.post(()->selected(n));
+            }
+            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){
+                if(manual)main.post(()->{
+                    if(matchesJoinedWifi(caps))selected(n);
+                });
+            }
             @Override public void onLost(Network n){main.post(()->{
                 if(stopping||epoch!=generation||!n.equals(wifi))return;
                 wifi=null;publish("Wi-Fi lost; waiting for reconnect; VPN remains closed to upstream");
-                // Keep previous process binding (no default-network fallback) until a verified network is available.
                 main.postDelayed(()->{if(!stopping&&epoch==generation&&wifi==null)requestWifi();},5000);
             });}
             @Override public void onUnavailable(){main.post(()->{
                 if(stopping||epoch!=generation)return;
                 publish("Wi-Fi request unavailable; approve connection or use manual Wi-Fi");
-                // Avoid repeated permission prompts when the user rejects the initial system request.
                 if(!started)finish("Wi-Fi unavailable; use manual connection or retry");
                 else main.postDelayed(()->{if(!stopping&&epoch==generation&&wifi==null)requestWifi();},15000);
             });}
-        };
+        }
+        callback=Build.VERSION.SDK_INT>=31&&manual?new WifiCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO):new WifiCallback();
         try{
             if(manual)cm.registerNetworkCallback(b.build(),callback);
             else cm.requestNetwork(b.build(),callback,30000);
             publish(manual?"Waiting for matching joined Wi-Fi":"Requesting paired DIRECT Wi-Fi; approve system prompt");
         }catch(RuntimeException e){finish("Wi-Fi request: "+e.getClass().getSimpleName());}
     }
-    private boolean matchesJoinedWifi(Network n){
+    private boolean matchesJoinedWifi(NetworkCapabilities caps){
         // Fail closed if SSID is redacted. No credential probe against unknown Wi-Fi.
-        NetworkCapabilities caps=cm.getNetworkCapabilities(n);
         if(caps==null||!(caps.getTransportInfo() instanceof WifiInfo))return false;
         WifiInfo info=(WifiInfo)caps.getTransportInfo();
         return ("\""+profile.ssid+"\"").equals(info.getSSID())||profile.ssid.equals(info.getSSID());

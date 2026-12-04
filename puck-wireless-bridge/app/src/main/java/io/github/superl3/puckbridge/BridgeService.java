@@ -155,7 +155,7 @@ public final class BridgeService extends Service {
     private void removeOwnGroup(){
         if(p2p==null || channel==null || profile==null)return;
         try{p2p.requestGroupInfo(channel,g->{
-            if(g!=null&&g.isGroupOwner()&&profile.ssid.equals(g.getNetworkName()))
+            if(!running&&g!=null&&g.isGroupOwner()&&profile.ssid.equals(g.getNetworkName()))
                 p2p.removeGroup(channel,null);
         });}catch(RuntimeException ignored){}
     }
