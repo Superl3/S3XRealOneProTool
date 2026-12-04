@@ -7,185 +7,165 @@ import android.net.wifi.p2p.*;
 import android.os.*;
 import java.io.*;
 import java.net.*;
-import java.security.SecureRandom;
 import java.util.*;
 
+/** Phone role. Keep the private group while recovering cellular; never fall back to default uplink. */
 public final class BridgeService extends Service {
-    static volatile String status = "Stopped";
-    static volatile String config = "";
+    static volatile String status="Stopped", config="", pairingCode="";
     static volatile SocksRelay relay;
     static volatile boolean running;
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Handler handler=new Handler(Looper.getMainLooper());
     private ConnectivityManager cm;
     private ConnectivityManager.NetworkCallback callback;
     private WifiP2pManager p2p;
     private WifiP2pManager.Channel channel;
     private Network mobile;
-    private String ssid, pass, token;
-    private boolean ownsGroup, validated, stopping;
-    private long deadline;
+    private PairingProfile profile;
     private InetAddress local;
-    private int missingGroup;
-
-    @Override public IBinder onBind(Intent intent) { return null; }
-
-    @Override public int onStartCommand(Intent intent, int flags, int id) {
-        if (intent != null && "STOP".equals(intent.getAction())) {
-            status = "Stopped"; stopSelf(); return START_NOT_STICKY;
-        }
-        if (running) return START_NOT_STICKY;
-        running = true; stopping = false; status = "Starting Wi-Fi Direct and cellular uplink"; config = "";
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("bridge", "Wireless bridge", NotificationManager.IMPORTANCE_LOW));
-        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BridgeService.class).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        startForeground(1, new Notification.Builder(this, "bridge")
-                .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Puck Wireless Bridge")
-                .setContentText("Cellular sharing active or starting").setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).setOngoing(true).build());
-        ssid = "DIRECT-PB-Puck-" + random(4);
-        pass = random(16);
-        token = random(24);
-        deadline = SystemClock.elapsedRealtime() + 60000;
+    private PowerManager.WakeLock wake;
+    private boolean stopping, validated, creating, keepAwake;
+    private long retryAfter;
+    private int retries;
+    @Override public IBinder onBind(Intent i){return null;}
+    @Override public int onStartCommand(Intent i,int flags,int id) {
+        if(i!=null && "STOP".equals(i.getAction())) {status="Stopped"; stopSelf();return START_NOT_STICKY;}
+        if(running)return START_NOT_STICKY;
+        running=true; stopping=false; status="Starting phone bridge"; config=""; pairingCode="";
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("bridge","Wireless bridge",NotificationManager.IMPORTANCE_LOW));
+        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BridgeService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
+        startForeground(1,new Notification.Builder(this,"bridge").setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("PUCK Bridge / phone").setContentText("Private wireless sharing")
+            .addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).build());
         try {
-            cm = getSystemService(ConnectivityManager.class);
-            callback = new ConnectivityManager.NetworkCallback() {
-                @Override public void onAvailable(Network n) {
-                    handler.post(() -> { if (!stopping && mobile == null) {
-                        mobile = n; NetworkCapabilities c = cm.getNetworkCapabilities(n);
-                        validated = c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-                        maybeStart();
-                    } });
-                }
-                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) {
-                    handler.post(() -> { if (!stopping && n.equals(mobile)) {
-                        validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-                        if (!validated && relay != null) fail("Cellular lost validation; restart after restoring data");
-                        else maybeStart();
-                    } });
-                }
-                @Override public void onLost(Network n) {
-                    handler.post(() -> { if (!stopping && n.equals(mobile)) fail("Cellular network lost; relay stopped"); });
-                }
-                @Override public void onUnavailable() { handler.post(() -> fail("Cellular network unavailable")); }
+            profile=PairingProfile.load(this,"phone");
+            if(profile==null){profile=PairingProfile.fresh(); PairingProfile.save(this,"phone",profile);}
+            keepAwake=i!=null && i.getBooleanExtra("awake",false);
+            if(keepAwake){
+                wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PuckBridge:active");
+                wake.setReferenceCounted(false);
+            }
+            cm=getSystemService(ConnectivityManager.class);
+            callback=new ConnectivityManager.NetworkCallback(){
+                @Override public void onAvailable(Network n){handler.post(()->{
+                    if(stopping)return;
+                    if(mobile==null){mobile=n;NetworkCapabilities c=cm.getNetworkCapabilities(n);
+                        validated=c!=null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);maybeStart();}
+                });}
+                @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){handler.post(()->{
+                    if(stopping)return;
+                    boolean v=c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    if(mobile==null && v) mobile=n;
+                    if(n.equals(mobile)){validated=v;if(!v)dropRelay("Waiting for validated cellular");else maybeStart();}
+                });}
+                @Override public void onLost(Network n){handler.post(()->{
+                    if(stopping || !n.equals(mobile))return;
+                    mobile=null; validated=false; dropRelay("Cellular lost; waiting for recovery");
+                });}
             };
-            cm.requestNetwork(new NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback, 45000);
-            p2p = getSystemService(WifiP2pManager.class);
-            if (p2p == null) { fail("Wi-Fi Direct service unavailable"); return START_NOT_STICKY; }
-            channel = p2p.initialize(this, getMainLooper(), () -> fail("Wi-Fi Direct channel disconnected"));
-            if (channel == null) { fail("Wi-Fi Direct initialization failed"); return START_NOT_STICKY; }
-            p2p.requestGroupInfo(channel, group -> {
-                if (stopping) return;
-                if (group != null) { fail("Existing Wi-Fi Direct group; disconnect it manually first"); return; }
-                try {
-                    WifiP2pConfig cfg = new WifiP2pConfig.Builder().setNetworkName(ssid)
-                            .setPassphrase(pass).build();
-                    p2p.createGroup(channel, cfg, new WifiP2pManager.ActionListener() {
-                        @Override public void onSuccess() { if (!stopping) pollGroup(); }
-                        @Override public void onFailure(int reason) { fail("Wi-Fi Direct createGroup failed: " + reason); }
-                    });
-                } catch (RuntimeException e) { fail("Group creation: " + e.getClass().getSimpleName()); }
-            });
-            handler.postDelayed(() -> { if (!stopping && relay == null) fail("Timeout: no usable group address or validated cellular"); }, 60000);
-        } catch (RuntimeException e) { fail("Startup: " + e.getClass().getSimpleName()); }
+            cm.requestNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),callback);
+            p2p=getSystemService(WifiP2pManager.class);
+            if(p2p==null){fatal("Wi-Fi Direct unavailable");return START_NOT_STICKY;}
+            channel=p2p.initialize(this,getMainLooper(),()->fatal("P2P channel disconnected; restart"));
+            if(channel==null){fatal("P2P initialization failed");return START_NOT_STICKY;}
+            poll();
+        }catch(Exception e){fatal("Startup: "+e.getClass().getSimpleName());}
         return START_NOT_STICKY;
     }
-
-    private static String random(int n) {
-        byte[] b = new byte[n]; new SecureRandom().nextBytes(b);
-        StringBuilder s = new StringBuilder();
-        for (byte v : b) s.append(String.format(Locale.ROOT, "%02x", v & 255));
-        return s.toString();
-    }
-    private void pollGroup() {
-        if (stopping) return;
-        try {
-            p2p.requestGroupInfo(channel, g -> {
-                if (stopping) return;
-                if (g != null && g.isGroupOwner() && ssid.equals(g.getNetworkName())) {
-                    ownsGroup = true; missingGroup = 0;
+    private void poll(){
+        if(stopping)return;
+        try{
+            p2p.requestGroupInfo(channel,g->{
+                if(stopping)return;
+                boolean ours=g!=null && g.isGroupOwner() && profile.ssid.equals(g.getNetworkName());
+                if(ours){
+                    creating=false; retries=0;
+                    InetAddress found=null;
                     try {
-                        NetworkInterface ni = NetworkInterface.getByName(g.getInterface());
-                        if (ni != null) for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                            if (a instanceof Inet4Address && !a.isLoopbackAddress() && !a.isLinkLocalAddress()) {
-                                if (local != null && !local.equals(a)) { fail("Group address changed"); return; }
-                                local = a; break;
-                            }
-                        }
-                    } catch (SocketException ignored) {}
-                    if (local == null) p2p.requestConnectionInfo(channel, info -> {
-                        if (!stopping && info != null && info.groupFormed && info.isGroupOwner
-                                && info.groupOwnerAddress instanceof Inet4Address) {
-                            local = info.groupOwnerAddress; maybeStart();
-                        }
-                    });
-                    maybeStart();
-                } else if (ownsGroup && ++missingGroup >= 2) { fail("Wi-Fi Direct group disconnected"); return; }
-                if (!stopping && relay == null && SystemClock.elapsedRealtime() > deadline) {
-                    fail("Timed out waiting for group or cellular"); return;
-                }
-                if (!stopping) handler.postDelayed(this::pollGroup, relay == null ? 1000 : 3000);
-            });
-        } catch (RuntimeException e) { fail("Group query: " + e.getClass().getSimpleName()); }
-    }
-    private void maybeStart() {
-        if (stopping || relay != null) return;
-        status = "Wi-Fi Direct: " + (local == null ? "waiting" : "ready")
-                + " | cellular: " + (validated ? "validated" : "waiting");
-        if (local == null || mobile == null || !validated || !ownsGroup) return;
-        Network network = mobile;
-        try {
-            relay = new SocksRelay(local, 1080, "puck", token, new SocksRelay.Dialer() {
-                @Override public InetAddress resolve(String host) throws IOException {
-                    InetAddress[] ips = network.getAllByName(host);
-                    for (InetAddress ip : ips) if (SocksRelay.publicDestination(ip)) return ip;
-                    throw new IOException("non-public or unsupported destination");
-                }
-                @Override public Socket connect(InetAddress ip, int port) throws IOException {
-                    Socket s = network.getSocketFactory().createSocket();
-                    try { s.connect(new InetSocketAddress(ip, port), 10000); return s; }
-                    catch (IOException | RuntimeException e) { s.close(); throw e; }
-                }
-                @Override public DatagramSocket udp() throws IOException {
-                    DatagramSocket d = new DatagramSocket(null);
-                    try { network.bindSocket(d); d.bind(new InetSocketAddress(0)); return d; }
-                    catch (IOException | RuntimeException e) { d.close(); throw e; }
-                }
-            });
-            config = "Wi-Fi SSID: " + ssid + "\nWi-Fi password: " + pass
-                    + "\nSOCKS5 server: " + local.getHostAddress() + "\nPort: 1080"
-                    + "\nUsername: puck\nPassword: " + token;
-            status = "Relay listening on private Wi-Fi Direct address; PUCK end-to-end NOT VERIFIED";
-        } catch (IOException | RuntimeException e) { fail("Relay bind: " + e.getClass().getSimpleName()); }
-    }
-
-    private void fail(String reason) {
-        if (stopping) return;
-        status = reason; stopping = true; stopSelf();
-    }
-    @Override public void onDestroy() {
-        stopping = true;
-        handler.removeCallbacksAndMessages(null);
-        SocksRelay r = relay; relay = null; if (r != null) r.close();
-        config = ""; running = false;
-        if (cm != null && callback != null) try { cm.unregisterNetworkCallback(callback); } catch (RuntimeException ignored) {}
-        if (p2p != null && channel != null) {
-            WifiP2pManager.Channel ch = channel;
-            try {
-                // Never delete a group we did not create; also handle Stop during startup.
-                p2p.requestGroupInfo(ch, g -> {
-                    if (g != null && g.isGroupOwner() && ssid != null && ssid.equals(g.getNetworkName())) {
-                        p2p.removeGroup(ch, new WifiP2pManager.ActionListener() {
-                            @Override public void onSuccess() { ch.close(); }
-                            @Override public void onFailure(int reason) { ch.close(); }
+                        NetworkInterface ni=NetworkInterface.getByName(g.getInterface());
+                        if(ni!=null)for(InetAddress a:Collections.list(ni.getInetAddresses()))
+                            if(a instanceof Inet4Address && PairingProfile.privateIpv4(a.getHostAddress())){found=a;break;}
+                    }catch(SocketException ignored){}
+                    if(found!=null){
+                        if(!found.equals(local)){dropRelay("Group address changed");local=found;}
+                        maybeStart();
+                    }else{
+                        p2p.requestConnectionInfo(channel,info->{
+                            if(stopping || info==null || !info.groupFormed || !info.isGroupOwner
+                                    || !(info.groupOwnerAddress instanceof Inet4Address)
+                                    || !PairingProfile.privateIpv4(info.groupOwnerAddress.getHostAddress()))return;
+                            if(!info.groupOwnerAddress.equals(local)){dropRelay("Group address changed");local=info.groupOwnerAddress;}
+                            maybeStart();
                         });
-                    } else ch.close();
-                });
-            } catch (RuntimeException e) { ch.close(); }
-        }
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        super.onDestroy();
+                    }
+                }else{
+                    if(local!=null || relay!=null){dropRelay("Group lost; recovering");local=null;}
+                    if(g!=null){status="Other P2P group active; disconnect it manually"; }
+                    else if(!creating && SystemClock.elapsedRealtime()>=retryAfter)createGroup();
+                }
+                if(!stopping)handler.postDelayed(this::poll,relay==null?2000:5000);
+            });
+        }catch(RuntimeException e){fatal("P2P query: "+e.getClass().getSimpleName());}
+    }
+    private void createGroup(){
+        creating=true;
+        try{
+            WifiP2pConfig cfg=new WifiP2pConfig.Builder().setNetworkName(profile.ssid).setPassphrase(profile.pass).build();
+            p2p.createGroup(channel,cfg,new WifiP2pManager.ActionListener(){
+                @Override public void onSuccess(){if(stopping){removeOwnGroup();return;}creating=false;retryAfter=SystemClock.elapsedRealtime()+8000;status="Waiting for private group";}
+                @Override public void onFailure(int reason){if(stopping)return;creating=false;retryAfter=SystemClock.elapsedRealtime()+Math.min(30000,2000L<<Math.min(++retries,4));status="P2P create failed ("+reason+"); retry scheduled";}
+            });
+        }catch(RuntimeException e){creating=false;fatal("P2P creation: "+e.getClass().getSimpleName());}
+    }
+    private void maybeStart(){
+        if(stopping || relay!=null)return;
+        status="Group: "+(local==null?"waiting":"ready")+" | Cellular: "+(validated?"validated":"waiting");
+        if(local==null || mobile==null || !validated)return;
+        Network network=mobile;
+        try{
+            relay=new SocksRelay(local,1080,"puck",profile.token,new SocksRelay.Dialer(){
+                @Override public InetAddress resolve(String host)throws IOException{
+                    for(InetAddress ip:network.getAllByName(host))if(SocksRelay.publicDestination(ip))return ip;
+                    throw new IOException("non-public/unsupported destination");
+                }
+                @Override public Socket connect(InetAddress ip,int port)throws IOException{
+                    Socket s=network.getSocketFactory().createSocket();
+                    try{s.connect(new InetSocketAddress(ip,port),10000);return s;}
+                    catch(IOException|RuntimeException e){s.close();throw e;}
+                }
+                @Override public DatagramSocket udp()throws IOException{
+                    DatagramSocket d=new DatagramSocket(null);
+                    try{network.bindSocket(d);d.bind(new InetSocketAddress(0));return d;}
+                    catch(IOException|RuntimeException e){d.close();throw e;}
+                }
+            });
+            PairingProfile current=profile.withHost(local.getHostAddress());
+            pairingCode=current.code();
+            config="Wi-Fi: "+current.ssid+"\nWi-Fi password: "+current.pass+"\nSOCKS5: "+current.host+":1080\nUser: puck\nPassword: "+current.token;
+            status="Relay listening; PUCK internet not verified";
+            if(wake!=null&&!wake.isHeld())wake.acquire(30*60*1000L);
+        }catch(Exception e){dropRelay("Relay bind failed; retrying: "+e.getClass().getSimpleName());}
+    }
+    private void dropRelay(String reason){
+        SocksRelay r=relay;relay=null;if(r!=null)r.close();status=reason;config="";pairingCode="";
+        if(wake!=null&&wake.isHeld())wake.release();
+    }
+    private void fatal(String s){if(stopping)return;status=s;stopping=true;stopSelf();}
+    private void removeOwnGroup(){
+        if(p2p==null || channel==null || profile==null)return;
+        try{p2p.requestGroupInfo(channel,g->{
+            if(g!=null&&g.isGroupOwner()&&profile.ssid.equals(g.getNetworkName()))
+                p2p.removeGroup(channel,null);
+        });}catch(RuntimeException ignored){}
+    }
+    @Override public void onDestroy(){
+        stopping=true;handler.removeCallbacksAndMessages(null);
+        String reason=status;dropRelay(reason);running=false;
+        if(cm!=null&&callback!=null)try{cm.unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}
+        removeOwnGroup();
+        // Close after async removal had an opportunity to complete, without deleting other groups.
+        if(channel!=null){WifiP2pManager.Channel ch=channel;new Handler(getMainLooper()).postDelayed(ch::close,3000);}
+        stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
     }
 }

@@ -49,7 +49,28 @@ jobs:
           fi
           test -f "$sdk/platforms/android-35/android.jar"
           test -f "$sdk/build-tools/35.0.0/aapt2"
+      - name: Build pinned native VPN engine
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)"; fi
+          test -x "$manager"
+          if [[ ! -x "$sdk/ndk/29.0.14206865/ndk-build" ]]; then
+            (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses)
+            "$manager" --sdk_root="$sdk" "ndk;29.0.14206865"
+          fi
+          bash native/build.sh
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify native APK content
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('app/build/outputs/apk/debug/app-debug.apk') as z:
+              names=set(z.namelist())
+              for abi in ('arm64-v8a','armeabi-v7a','x86_64'):
+                  assert f'lib/{abi}/libhev-socks5-tunnel.so' in names, abi
+              assert 'assets/native-licenses/hev-commit.txt' in names
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: Puck-Wireless-Bridge-debug

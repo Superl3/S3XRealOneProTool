@@ -21,7 +21,7 @@ final class SocksRelay implements Closeable {
     private final byte[] user, password;
     private final Set<Closeable> sockets = new HashSet<>();
     private final ExecutorService pool = Executors.newCachedThreadPool();
-    private final Semaphore permits = new Semaphore(32);
+    private final Semaphore permits = new Semaphore(64);
     private volatile boolean closed;
     final AtomicLong tcp = new AtomicLong(), udp = new AtomicLong(), bytes = new AtomicLong(),
             rejected = new AtomicLong(), errors = new AtomicLong();
@@ -111,6 +111,7 @@ final class SocksRelay implements Closeable {
         try {
             client.setSoTimeout(10000);
             client.setTcpNoDelay(true);
+            client.setKeepAlive(true);
             DataInputStream in = new DataInputStream(client.getInputStream());
             DataOutputStream out = new DataOutputStream(client.getOutputStream());
             if (!authenticate(in, out)) { rejected.incrementAndGet(); return; }
@@ -135,6 +136,7 @@ final class SocksRelay implements Closeable {
             client.setSoTimeout(180000);
             upstream.setSoTimeout(180000);
             upstream.setTcpNoDelay(true);
+            upstream.setKeepAlive(true);
             reply(out, 0, upstream.getLocalAddress(), upstream.getLocalPort());
             tcp.incrementAndGet();
             Future<?> downstream = pool.submit(() -> pipe(upstream, client));
@@ -166,6 +168,8 @@ final class SocksRelay implements Closeable {
         try {
             lan = track(new DatagramSocket(new InetSocketAddress(local, 0)));
             upstream = track(dialer.udp());
+            lan.setReceiveBufferSize(256 * 1024);
+            upstream.setReceiveBufferSize(256 * 1024);
             lan.setSoTimeout(1000);
             upstream.setSoTimeout(1000);
             client.setSoTimeout(0);
