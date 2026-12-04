@@ -6,6 +6,9 @@ import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
 import android.location.LocationManager;
 import android.net.*;
 import android.net.wifi.*;
@@ -28,7 +31,11 @@ public final class MainActivity extends Activity {
     private int pendingAction;
     private long oldBytes,oldTime;
     private SocksRelay oldRelay;
-    private LinearLayout root;
+    private LinearLayout root, section, credentialsCard, pairingCard;
+    private TextView stageOne,stageTwo,stageThree,heroCaption;
+    private Button helpButton;
+    private boolean btBusy,reversePair;
+    private static final int BG=0xfff1f5f9, INK=0xff15273c, MUTED=0xff516477, BLUE=0xff2164df, TEAL=0xff087f75, ERROR=0xffb42318;
     private TextView state, detail, wifiInfo, note;
     private Button main, pairing, wifiButton;
     private PairingProfile profile;
@@ -76,37 +83,88 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){flowMessage="저장된 연결 정보를 읽지 못했습니다. 다시 페어링하세요.";}
     }
     private void render(){
-        ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        int pad=dp(18);root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        int pad=dp(18);root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);section=root;
         state=null;detail=null;wifiInfo=null;note=null;main=null;pairing=null;wifiButton=null;
-        TextView title=text("PUCK Bridge",24);title.setTextColor(Color.rgb(24,24,24));
+        stageOne=stageTwo=stageThree=heroCaption=null;credentialsCard=pairingCard=null;helpButton=null;
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header);
+        LinearLayout titleBox=new LinearLayout(this);titleBox.setOrientation(1);
+        header.addView(titleBox,new LinearLayout.LayoutParams(0,-2,1));
+        TextView brand=new TextView(this);brand.setText("PUCK Bridge");brand.setTextSize(25);brand.setTypeface(null,Typeface.BOLD);brand.setTextColor(INK);titleBox.addView(brand);
+        TextView sub=new TextView(this);sub.setText(role.isEmpty()?"WIRELESS CONNECTION":"phone".equals(role)?"휴대폰 · 공유 모드":"PUCK · 연결 모드");sub.setTextSize(13);sub.setTextColor(MUTED);titleBox.addView(sub);
+        if(!role.isEmpty()){
+            Button options=new Button(this);styleButton(options,false);options.setText("설정");options.setContentDescription("고급 설정");options.setOnClickListener(v->options());header.addView(options);
+        }
+        section=card(0xffe4efff);
+        ImageView hero=new ImageView(this);
+        hero.setImageResource("puck".equals(role)?R.drawable.bridge_puck:R.drawable.bridge_phone);
+        hero.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        hero.setContentDescription("puck".equals(role)?"PUCK 무선 인터넷 연결":"휴대폰에서 PUCK으로 인터넷 공유");
+        section.addView(hero,new LinearLayout.LayoutParams(-1,dp(132)));
+        heroCaption=text(role.isEmpty()?"케이블 없이, 인터넷 연결":"phone".equals(role)?"휴대폰의 인터넷을 PUCK으로":"휴대폰과 연결해 인터넷 사용",18);
+        heroCaption.setGravity(Gravity.CENTER);heroCaption.setTypeface(null,Typeface.BOLD);
         if(role.isEmpty()){
-            text("이 기기는 무엇인가요?",18);
-            button("휴대폰 · 인터넷 공유",()->chooseRole("phone"));
-            button("XREAL PUCK · 인터넷 연결",()->chooseRole("puck"));
-            text("처음 한 번 선택하면 다음 실행부터 자동으로 기억합니다.",13);
+            section=card(Color.WHITE);text("이 기기는 무엇인가요?",20);
+            button("휴대폰 · 인터넷 공유",()->chooseRole("phone"),true);
+            button("XREAL PUCK · 인터넷 연결",()->chooseRole("puck"),false);
+            text("처음 한 번 선택하면 다음 실행부터 기억합니다.",13);
             return;
         }
-        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header);
-        TextView tag=new TextView(this);tag.setText("phone".equals(role)?"휴대폰 · 공유 모드":"PUCK · 연결 모드");tag.setTextSize(17);
-        header.addView(tag,new LinearLayout.LayoutParams(0,-2,1));
-        Button options=new Button(this);options.setText("설정");options.setOnClickListener(v->options());header.addView(options);
-        state=text("",23);detail=text("",14);main=button("",this::primary);
+        section=card(Color.WHITE);state=text("",24);state.setTypeface(null,Typeface.BOLD);detail=text("",14);
+        main=button("",this::primary,true);
+        section=card(Color.WHITE);text("연결 상태",17).setTypeface(null,Typeface.BOLD);
+        stageOne=text("",14);stageTwo=text("",14);stageThree=text("",14);
         if("phone".equals(role)){
-            wifiInfo=text("",18);wifiInfo.setTextIsSelectable(true);
-            pairing=button("PUCK 페어링",()->bluetoothPermission(true));
+            credentialsCard=card(Color.WHITE);section=credentialsCard;
+            text("Wi-Fi 연결 정보",17).setTypeface(null,Typeface.BOLD);
+            wifiInfo=text("",19);wifiInfo.setTextIsSelectable(true);wifiInfo.setTypeface(null,Typeface.BOLD);
+            pairingCard=card(Color.WHITE);section=pairingCard;
+            text("PUCK 페어링",17).setTypeface(null,Typeface.BOLD);
+            pairing=button("PUCK 페어링",()->pairAction(true),false);
+            note=text("",14);
         }else{
-            pairing=button("휴대폰 페어링",()->bluetoothPermission(false));
-            wifiInfo=text("",16);wifiInfo.setTextIsSelectable(true);
+            credentialsCard=card(Color.WHITE);section=credentialsCard;
+            text("Wi-Fi 연결 정보",17).setTypeface(null,Typeface.BOLD);
+            wifiInfo=text("",18);wifiInfo.setTextIsSelectable(true);wifiInfo.setTypeface(null,Typeface.BOLD);
             wifiButton=button("Wi-Fi 연결 설정",()->{
                 if(profile==null)return;
                 if(!connecting){connecting=true;flowMessage="저장된 Wi-Fi에 연결하세요.";}
-                if(!ensureLocation())return;
-                saveOrOpenWifi(true);
-            });
+                if(!ensureLocation())return;saveOrOpenWifi(true);
+            },false);
+            pairingCard=card(Color.WHITE);section=pairingCard;
+            text("페어링",17).setTypeface(null,Typeface.BOLD);
+            pairing=button("휴대폰 페어링",()->pairAction(false),false);note=text("",14);
         }
-        note=text("",13);
-        refresh();
+        section=card(Color.WHITE);text("문제가 있나요?",16).setTypeface(null,Typeface.BOLD);
+        helpButton=button("연결 문제 해결",this::help,false);
+        section=root;refresh();
+    }
+    private void pairAction(boolean offer){
+        if(btBusy){bt.cancel();btBusy=false;pairingMessage="페어링 취소";refresh();}
+        else{reversePair=false;bluetoothPermission(offer);}
+    }
+    private void setStage(TextView view,String label,String value,int color){
+        view.setText(label+"  ·  "+value);view.setTextColor(color);
+    }
+    private void help(){
+        boolean phone="phone".equals(role);
+        String[] actions=phone?new String[]{"Wi-Fi 설정","모바일 데이터 설정","위치 설정","Bluetooth 설정","반대 방향 페어링 (PUCK 대기 먼저)","진단 정보"}:
+            new String[]{"Wi-Fi 설정","Bluetooth 설정","반대 방향 페어링 (PUCK에서 대기)","전체 페어링 코드 입력","진단 정보"};
+        new AlertDialog.Builder(this).setTitle("연결 문제 해결").setItems(actions,(d,n)->{
+            if(phone){
+                if(n==0)open(Settings.ACTION_WIFI_SETTINGS);
+                else if(n==1)open(Settings.ACTION_WIRELESS_SETTINGS);
+                else if(n==2)open(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+                else if(n==3)open(Settings.ACTION_BLUETOOTH_SETTINGS);
+                else if(n==4){reversePair=true;bluetoothPermission(true);}else diagnostics();
+            }else{
+                if(n==0)open(Settings.ACTION_WIFI_SETTINGS);
+                else if(n==1)open(Settings.ACTION_BLUETOOTH_SETTINGS);
+                else if(n==2){reversePair=true;bluetoothPermission(false);}
+                else if(n==3)manualProfile();else diagnostics();
+            }
+        }).show();
     }
     private void chooseRole(String selected){
         settings.edit().putString("role",selected).apply();role=selected;
@@ -117,50 +175,55 @@ public final class MainActivity extends Activity {
         if(state==null)return;
         if("phone".equals(role)){
             boolean ready=BridgeService.relay!=null&&!BridgeService.pairingCode.isEmpty();
-            state.setText(ready?"인터넷 공유 중":BridgeService.running?"공유 준비 중":"공유 꺼짐");
-            SocksRelay r=BridgeService.relay;long now=SystemClock.elapsedRealtime(), bytes=r==null?0:r.bytes.get();
+            boolean failed=!BridgeService.running&&!"Stopped".equals(BridgeService.status);
+            state.setText(ready?"인터넷 공유 중":BridgeService.running?"공유 준비 중":failed?"공유 시작 실패":"공유 꺼짐");
+            state.setTextColor(ready?TEAL:failed?ERROR:INK);
+            SocksRelay r=BridgeService.relay;long now=SystemClock.elapsedRealtime(),bytes=r==null?0:r.bytes.get();
             long rate=r!=null&&r==oldRelay&&now>oldTime?Math.max(0,(bytes-oldBytes)*8/(now-oldTime)):0;
             oldRelay=r;oldBytes=bytes;oldTime=now;
             detail.setText(ready?String.format(Locale.ROOT,"전송 %.1f Mbps · %.1f MB",rate/1000.0,bytes/1000000.0):
-                BridgeService.running?shortHostStatus(BridgeService.status):"모바일 데이터와 Wi-Fi를 켜세요.");
-            main.setText(BridgeService.running?"공유 끄기":"공유 시작");
-            pairing.setVisibility(ready?View.VISIBLE:View.GONE);
-            wifiInfo.setText(ready?BridgeService.config:"");wifiInfo.setVisibility(ready?View.VISIBLE:View.GONE);
-            note.setText(pairingMessage);
+                BridgeService.running?"아래 단계에서 준비 상태를 확인하세요.":failed?BridgeService.status:"모바일 데이터와 Wi-Fi를 켜고 시작하세요.");
+            main.setText(BridgeService.running?"공유 끄기":failed?"다시 시도":"공유 시작");
+            setStage(stageOne,"01  모바일 데이터",BridgeService.cellularStage,BridgeService.cellularReady?TEAL:MUTED);
+            setStage(stageTwo,"02  무선 네트워크",BridgeService.wifiStage,BridgeService.wifiReady?TEAL:MUTED);
+            setStage(stageThree,"03  인터넷 전달",BridgeService.relayStage,ready?TEAL:MUTED);
+            credentialsCard.setVisibility(ready?View.VISIBLE:View.GONE);
+            wifiInfo.setText(ready?BridgeService.config:"");
+            pairingCard.setVisibility(ready?View.VISIBLE:View.GONE);
+            if(!ready&&btBusy){bt.cancel();btBusy=false;pairingMessage="";}
+            pairing.setText(btBusy?"페어링 취소":"PUCK 페어링");
+            note.setText(pairingMessage.isEmpty()?"처음 연결할 때만 필요합니다.":pairingMessage);
         }else{
             boolean active=isVpnRunning()||SystemClock.elapsedRealtime()<startingVpnUntil;
-            if(lastVpnRunning&&!active&&!connecting&&!"stopped".equals(vpnState)){vpnState="stopped";}
+            if(lastVpnRunning&&!active&&!connecting&&!"stopped".equals(vpnState))vpnState="stopped";
             lastVpnRunning=active;
-            if(profile==null){state.setText("휴대폰 연결 필요");detail.setText("휴대폰에서 공유 시작 → PUCK 페어링");main.setText("휴대폰 페어링");}
-            else if(active&&"connected".equals(vpnState)){state.setText("VPN 연결됨");detail.setText("일반 앱 인터넷은 실제 사용으로 확인하세요.");main.setText("연결 끊기");}
-            else if(active||connecting){
-                state.setText("auth".equals(vpnState)?"휴대폰 확인 중":"relay_wait".equals(vpnState)?"휴대폰 공유 대기":"Wi-Fi 연결 중");
-                detail.setText(flowMessage.isEmpty()?"저장된 Wi-Fi에 연결되면 VPN이 이어서 시작됩니다.":flowMessage);main.setText("연결 취소");
-            }else{
-                state.setText("연결 준비");detail.setText(flowMessage.isEmpty()?"휴대폰에서 공유를 시작한 후 연결하세요.":flowMessage);main.setText("연결");
-            }
-            boolean needsWifi=profile!=null&&(connecting||active)&&!"connected".equals(vpnState)&&!"auth".equals(vpnState);
-            pairing.setVisibility(View.GONE);
-            wifiButton.setVisibility(needsWifi?View.VISIBLE:View.GONE);
-            wifiInfo.setVisibility(needsWifi?View.VISIBLE:View.GONE);
+            boolean connected=active&&"connected".equals(vpnState);
+            state.setTextColor(connected?TEAL:INK);
+            if(profile==null){state.setText(btBusy?"휴대폰 연결 중":"휴대폰 연결 필요");detail.setText("휴대폰에서 공유 시작 후 PUCK 페어링을 누르세요.");main.setText(btBusy?"페어링 취소":"휴대폰 페어링");}
+            else if(connected){state.setText("VPN 연결됨");detail.setText("일반 앱을 열어 인터넷을 확인하세요.");main.setText("연결 끊기");}
+            else if(active||connecting){state.setText("auth".equals(vpnState)?"휴대폰 확인 중":"relay_wait".equals(vpnState)?"휴대폰 공유 대기":"Wi-Fi 연결 중");detail.setText(flowMessage.isEmpty()?"저장된 Wi-Fi에 연결되면 VPN이 이어서 시작됩니다.":flowMessage);main.setText("연결 취소");}
+            else{state.setText("연결 준비");detail.setText(flowMessage.isEmpty()?"휴대폰에서 공유를 시작한 후 연결하세요.":flowMessage);main.setText("연결");}
+            boolean joined=profile!=null&&(connected||"auth".equals(vpnState)||"relay_wait".equals(vpnState));
+            setStage(stageOne,"01  페어링",profile!=null?"완료":btBusy?"연결 중":"대기",profile!=null?TEAL:MUTED);
+            setStage(stageTwo,"02  Wi-Fi",joined?"연결됨":connecting||active?"연결 확인 중":"대기",joined?TEAL:MUTED);
+            setStage(stageThree,"03  VPN",connected?"연결됨":"대기",connected?TEAL:MUTED);
+            boolean needsWifi=profile!=null&&(connecting||active)&&!connected&&!"auth".equals(vpnState);
+            credentialsCard.setVisibility(needsWifi?View.VISIBLE:View.GONE);
             wifiInfo.setText(needsWifi?"Wi-Fi: "+profile.ssid+"\n비밀번호: "+profile.pass:"");
+            pairingCard.setVisibility(!pairingMessage.isEmpty()||btBusy?View.VISIBLE:View.GONE);
+            pairing.setVisibility(profile!=null&&!connected&&!connecting?View.VISIBLE:View.GONE);
+            pairing.setText(btBusy?"페어링 취소":"다시 페어링");
             note.setText(pairingMessage);
         }
     }
-    private String shortHostStatus(String s){
-        if(s.contains("Cellular")||s.contains("cellular"))return "모바일 데이터 연결을 기다리는 중";
-        if(s.contains("Other P2P"))return "기존 Wi-Fi Direct 연결을 해제하세요.";
-        if(s.contains("failed")||s.contains("Failure"))return "무선 그룹 연결 재시도 중";
-        return "무선 공유 네트워크 준비 중";
-    }
     private void primary(){
         if("phone".equals(role)){
-            if(BridgeService.running){bt.cancel();BridgeService.status="Stopped";stopService(new Intent(this,BridgeService.class));pairingMessage="";refresh();}
+            if(BridgeService.running){bt.cancel();btBusy=false;BridgeService.status="Stopped";stopService(new Intent(this,BridgeService.class));pairingMessage="";refresh();}
             else permissions(1);
         }else if(connecting||isVpnRunning()||SystemClock.elapsedRealtime()<startingVpnUntil){
             connecting=false;external=false;autoOpenWifi=false;pendingSetup=false;pendingConsent=false;advancedDirect=false;flowMessage="";stopService(new Intent(this,PuckVpnService.class));startingVpnUntil=0;
             vpnState="stopped";refresh();
-        }else if(profile==null)bluetoothPermission(false);
+        }else if(profile==null)pairAction(false);
         else {advancedDirect=false;permissions(2);}
     }
     private void permissions(int action){
@@ -285,9 +348,10 @@ public final class MainActivity extends Activity {
     }
     private void bluetoothPermission(boolean offer){
         btOffer=offer;
-        if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},PERM_BT);return;
+        if(Build.VERSION.SDK_INT>=31&&(checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)!=PackageManager.PERMISSION_GRANTED)&&!settings.getBoolean("btAsked",false)){
+            settings.edit().putBoolean("btAsked",true).apply();requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.BLUETOOTH_SCAN},PERM_BT);return;
         }
+        if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},PERM_BT);return;}
         chooseBonded(offer);
     }
     private void chooseBonded(boolean offer){
@@ -298,17 +362,19 @@ public final class MainActivity extends Activity {
             if(adapter==null||!adapter.isEnabled()){toast("Bluetooth를 켜고 기기를 페어링하세요.");open(Settings.ACTION_BLUETOOTH_SETTINGS);return;}
             ArrayList<BluetoothDevice> devices=new ArrayList<>(adapter.getBondedDevices());
             if(devices.isEmpty()){toast("Bluetooth 설정에서 휴대폰과 PUCK를 먼저 페어링하세요.");open(Settings.ACTION_BLUETOOTH_SETTINGS);return;}
-            String[] names=new String[devices.size()];for(int i=0;i<devices.size();i++){BluetoothDevice d=devices.get(i);names[i]=d.getName()==null?d.getAddress():d.getName();}
-            new AlertDialog.Builder(this).setTitle(offer?"내 PUCK 선택":"내 휴대폰 선택").setItems(names,(d,index)->{
+            String[] names=new String[devices.size()];for(int i=0;i<devices.size();i++){BluetoothDevice d=devices.get(i);String name=d.getName();String address=d.getAddress();names[i]=(name==null?"등록된 기기":name)+" ("+address.substring(Math.max(0,address.length()-5))+")";}
+            new AlertDialog.Builder(this).setTitle(offer?(reversePair?"PUCK 대기 후 선택":"내 PUCK 선택"):(reversePair?"대기할 휴대폰 선택":"내 휴대폰 선택")).setItems(names,(d,index)->{
                 BluetoothDevice selected=devices.get(index);
-                pairingMessage=offer?"선택한 PUCK의 페어링을 기다리는 중 (60초)":"휴대폰 페어링 정보를 받는 중";refresh();
-                if(offer){String code=BridgeService.pairingCode;if(code.isEmpty()){toast("공유를 다시 시작하세요.");return;}bt.offer(adapter,selected,code,this::pairResult);}
-                else bt.receive(selected,this::pairResult);
+                btBusy=true;pairingMessage=offer?"페어링 준비 중":"휴대폰 연결 준비 중";refresh();
+                if(offer){String code=BridgeService.pairingCode;if(code.isEmpty()){btBusy=false;toast("공유를 다시 시작하세요.");return;}
+                    if(reversePair)bt.offerReverse(adapter,selected,code,this::pairProgress,this::pairResult);else bt.offer(adapter,selected,code,this::pairProgress,this::pairResult);}
+                else if(reversePair)bt.receiveReverse(adapter,selected,this::pairProgress,this::pairResult);else bt.receive(adapter,selected,this::pairProgress,this::pairResult);
             }).setNegativeButton("취소",null).show();
         }catch(RuntimeException e){toast("Bluetooth 페어링을 사용할 수 없습니다.");}
     }
+    private void pairProgress(String message){pairingMessage=message;refresh();}
     private void pairResult(String code,String message){
-        pairingMessage=message;
+        btBusy=false;pairingMessage=message;
         if(code!=null)try{
             PairingProfile next=PairingProfile.parse(code);
             if(next.legacy())throw new IllegalArgumentException("old");
@@ -357,7 +423,7 @@ public final class MainActivity extends Activity {
     }
     private void switchRole(){
         if(BridgeService.running||isVpnRunning()||connecting){toast("공유 또는 연결을 먼저 끄세요.");return;}
-        bt.cancel();settings.edit().remove("role").apply();role="";render();
+        bt.cancel();btBusy=false;settings.edit().remove("role").apply();role="";render();
     }
     private void diagnostics(){
         StringBuilder s=new StringBuilder("phone".equals(role)?BridgeService.status:vpnDetail);
@@ -379,7 +445,7 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation") private boolean isVpnRunning(){for(ActivityManager.RunningServiceInfo i:getSystemService(ActivityManager.class).getRunningServices(Integer.MAX_VALUE))if(PuckVpnService.class.getName().equals(i.service.getClassName()))return true;return false;}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
-        if(r==PERM_BT){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)chooseBonded(btOffer);else toast("Bluetooth 권한이 필요합니다.");}
+        if(r==PERM_BT){if(Build.VERSION.SDK_INT<31||checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED)chooseBonded(btOffer);else toast("Bluetooth 권한이 필요합니다.");}
         else if(r==PERM_NOTIFICATION)proceed(pendingAction);
         else if((r==PERM_WIFI||r==PERM_LOCATION)&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)permissions(pendingAction);
         else{connecting=false;flowMessage="연결에 필요한 권한을 허용하세요.";refresh();}
@@ -410,10 +476,21 @@ public final class MainActivity extends Activity {
         if(autoOpenWifi){autoOpenWifi=false;ui.postDelayed(()->{if(resumed&&connecting&&!external&&profile!=null){if(WifiIdentity.joined(this,profile.ssid))onJoined();else openWifiSettings();}},1800);}
     }
     @Override protected void onPause(){resumed=false;ui.removeCallbacks(refreshTask);if(observerRegistered){try{cm.unregisterNetworkCallback(observer);}catch(RuntimeException ignored){}observerRegistered=false;}super.onPause();}
-    @Override protected void onStop(){bt.cancel();unregisterReceiver(receiver);super.onStop();}
+    @Override protected void onStop(){bt.cancel();btBusy=false;unregisterReceiver(receiver);super.onStop();}
     @Override protected void onDestroy(){bt.destroy();ui.removeCallbacksAndMessages(null);super.onDestroy();}
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
-    private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,dp(6),0,dp(6));root.addView(t);return t;}
-    private Button button(String s,Runnable r){Button b=new Button(this);b.setText(s);b.setMinHeight(dp(48));b.setOnClickListener(v->r.run());root.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;}
+    private GradientDrawable background(int color,int radius,int stroke){
+        GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(dp(radius));if(stroke!=0)bg.setStroke(dp(1),stroke);return bg;
+    }
+    private LinearLayout card(int color){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(16),dp(12),dp(16),dp(12));box.setBackground(background(color,18,color==Color.WHITE?0xffdce4ee:0));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(12);root.addView(box,lp);return box;
+    }
+    private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(size>=17?INK:MUTED);t.setPadding(0,dp(5),0,dp(5));section.addView(t);return t;}
+    private void styleButton(Button b,boolean primary){
+        b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setTextColor(primary?Color.WHITE:BLUE);
+        b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x332164df),background(primary?BLUE:0xffeef4ff,12,primary?0:0xffd7e4f7),null));
+    }
+    private Button button(String s,Runnable r,boolean primary){Button b=new Button(this);b.setText(s);styleButton(b,primary);b.setOnClickListener(v->r.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);section.addView(b,lp);return b;}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
 }
