@@ -16,7 +16,7 @@ public final class MainActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private TextView status, config, vpnStatus, diagnostics;
     private EditText pair;
-    private CheckBox awake, manual;
+    private CheckBox awake, manual, prefer5;
     private Button start, forget;
     private PairingProfile pending;
     private final BluetoothPairing btPairing=new BluetoothPairing();
@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
                 +"\nForwarded "+bytes+" B | "+rate+" kbit/s"));
             config.setText(BridgeService.config+(BridgeService.pairingCode.isEmpty()?"":"\nPairing code:\n"+BridgeService.pairingCode));
             start.setEnabled(!BridgeService.running);forget.setEnabled(!BridgeService.running);
-            handler.postDelayed(this,1500);
+            handler.postDelayed(this,3000);
         }
     };
     @Override public void onCreate(Bundle b){
@@ -47,10 +47,11 @@ public final class MainActivity extends Activity {
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);scroll.addView(layout);
-        title(layout,"PUCK Wireless Bridge 0.2 alpha");
+        title(layout,"PUCK Wireless Bridge 0.3 alpha");
         label(layout,"Select one role per device. The phone shares validated cellular over a private DIRECT group. PUCK uses a VPN. No USB or system hotspot required.");
         title(layout,"1 / Phone host");
         awake=new CheckBox(this);awake.setText("Keep CPU awake for up to 30 min per active relay (battery cost)");layout.addView(awake);
+        prefer5=new CheckBox(this);prefer5.setText("Prefer 5 GHz at close range (auto band fallback if group creation fails)");layout.addView(prefer5);
         start=button(layout,"Start phone bridge",()->permissions(1));
         button(layout,"Stop phone bridge",()->{btPairing.cancel();BridgeService.status="Stopped";stopService(new Intent(this,BridgeService.class));});
         forget=button(layout,"Reset phone pairing",()->new AlertDialog.Builder(this).setMessage("Invalidate stored pairing? Disconnect and re-pair PUCK afterwards.")
@@ -175,7 +176,7 @@ public final class MainActivity extends Activity {
     private void proceed(){
         if(permissionAction==1){
             if(isVpnRunning()){toast("Stop PUCK VPN first");return;}
-            try{startForegroundService(new Intent(this,BridgeService.class).putExtra("awake",awake.isChecked()));}catch(RuntimeException e){toast("Host start failed");}
+            try{startForegroundService(new Intent(this,BridgeService.class).putExtra("awake",awake.isChecked()).putExtra("prefer5",prefer5.isChecked()));}catch(RuntimeException e){toast("Host start failed");}
         }else{
             if(BridgeService.running){toast("Stop phone bridge first");return;}
             if(isVpnRunning()){toast("VPN already running; disconnect before changing pairing");return;}

@@ -21,6 +21,11 @@ final class SocksRelay implements Closeable {
     private final byte[] user, password;
     private final Set<Closeable> sockets = new HashSet<>();
     private final ExecutorService pool = Executors.newCachedThreadPool();
+    private final ScheduledExecutorService reaper = Executors.newSingleThreadScheduledExecutor();
+    private final Set<UdpSession> udpSessions = ConcurrentHashMap.newKeySet();
+    private final Object reaperLock = new Object();
+    private ScheduledFuture<?> reapTask;
+    private static final long UDP_IDLE = TimeUnit.MINUTES.toNanos(2);
     private final Semaphore permits = new Semaphore(64);
     private volatile boolean closed;
     final AtomicLong tcp = new AtomicLong(), udp = new AtomicLong(), bytes = new AtomicLong(),
@@ -123,6 +128,7 @@ final class SocksRelay implements Closeable {
             catch (IOException e) { reply(out, 8, local, 0); return; }
             if (cmd == 1) connect(client, out, t);
             else if (cmd == 3) associate(client, in, out);
+            else if (cmd == 0xf0) reply(out, 0, local, 0); // Authenticated local health check, no cellular I/O.
             else reply(out, 7, local, 0);
         } catch (IOException | RejectedExecutionException e) { if (!closed) errors.incrementAndGet(); }
     }
@@ -133,8 +139,9 @@ final class SocksRelay implements Closeable {
             upstream = track(dialer.connect(dialer.resolve(t.host), t.port));
         } catch (IOException e) { reply(out, 4, local, 0); errors.incrementAndGet(); return; }
         try {
-            client.setSoTimeout(180000);
-            upstream.setSoTimeout(180000);
+            // A quiet direction is not an idle TCP connection. Let the client engine manage idle timeouts.
+            client.setSoTimeout(0);
+            upstream.setSoTimeout(0);
             upstream.setTcpNoDelay(true);
             upstream.setKeepAlive(true);
             reply(out, 0, upstream.getLocalAddress(), upstream.getLocalPort());
@@ -142,7 +149,7 @@ final class SocksRelay implements Closeable {
             Future<?> downstream = pool.submit(() -> pipe(upstream, client));
             try {
                 pipe(client, upstream);
-                downstream.get(185, TimeUnit.SECONDS);
+                downstream.get(300, TimeUnit.SECONDS);
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
               catch (ExecutionException | TimeoutException ignored) {}
         } finally { release(upstream); }
@@ -170,18 +177,42 @@ final class SocksRelay implements Closeable {
             upstream = track(dialer.udp());
             lan.setReceiveBufferSize(256 * 1024);
             upstream.setReceiveBufferSize(256 * 1024);
-            lan.setSoTimeout(1000);
-            upstream.setSoTimeout(1000);
+            lan.setSoTimeout(0);
+            upstream.setSoTimeout(0);
             client.setSoTimeout(0);
             reply(out, 0, local, lan.getLocalPort());
             udp.incrementAndGet();
             DatagramSocket l = lan, u = upstream;
             UdpSession session = new UdpSession(client, l, u);
-            pool.execute(session::receiveRemote);
-            pool.execute(session::receiveLocal);
-            // RFC 1928: the association is valid only while the TCP control connection lives.
-            control.read();
+            registerUdp(session);
+            try {
+                pool.execute(session::receiveRemote);
+                pool.execute(session::receiveLocal);
+                // RFC 1928: the association is valid only while the TCP control connection lives.
+                control.read();
+            } finally { session.stop(); }
         } finally { release(lan); release(upstream); }
+    }
+
+    private void registerUdp(UdpSession s) throws IOException {
+        synchronized (reaperLock) {
+            if (closed) throw new IOException("relay stopped");
+            udpSessions.add(s);
+            if (reapTask == null) reapTask = reaper.scheduleWithFixedDelay(() -> {
+                long now = System.nanoTime();
+                for (UdpSession session : udpSessions) {
+                    if (now - session.last > UDP_IDLE) session.stop();
+                }
+            }, 30, 30, TimeUnit.SECONDS);
+        }
+    }
+    private void unregisterUdp(UdpSession s) {
+        synchronized (reaperLock) {
+            udpSessions.remove(s);
+            if (udpSessions.isEmpty() && reapTask != null) {
+                reapTask.cancel(false); reapTask = null;
+            }
+        }
     }
 
     private final class UdpSession {
@@ -194,60 +225,92 @@ final class SocksRelay implements Closeable {
             this.control = control; this.lan = lan; this.remote = remote;
         }
         boolean live() { return !closed && !control.isClosed() && !lan.isClosed() && !remote.isClosed(); }
-        void stop() { release(control); release(lan); release(remote); }
+        void stop() { release(control); release(lan); release(remote); unregisterUdp(this); }
         void receiveLocal() {
             byte[] buffer = new byte[65507];
+            DatagramPacket incoming = new DatagramPacket(buffer, buffer.length);
+            DatagramPacket outgoing = new DatagramPacket(buffer, 0);
+            byte[] cachedHeader = null;
+            InetSocketAddress cachedDst = null;
+            long cacheUntil = 0, nextPrune = 0;
             try {
                 while (live()) {
-                    DatagramPacket p = new DatagramPacket(buffer, buffer.length);
-                    try { lan.receive(p); }
-                    catch (SocketTimeoutException e) {
-                        if (System.nanoTime() - last > TimeUnit.MINUTES.toNanos(2)) break;
-                        continue;
-                    }
-                    if (!p.getAddress().equals(control.getInetAddress())) continue;
-                    InetSocketAddress src = (InetSocketAddress)p.getSocketAddress();
+                    incoming.setLength(buffer.length);
+                    lan.receive(incoming);
+                    if (!incoming.getAddress().equals(control.getInetAddress())) continue;
+                    InetSocketAddress src = (InetSocketAddress) incoming.getSocketAddress();
                     if (peer != null && !peer.equals(src)) continue;
+                    int length = incoming.getLength(), header = udpHeaderLength(buffer, length);
+                    if (header < 0) continue;
                     try {
-                        DataInputStream in = new DataInputStream(new ByteArrayInputStream(p.getData(), p.getOffset(), p.getLength()));
-                        if (in.readUnsignedShort() != 0 || in.readUnsignedByte() != 0) continue;
-                        Target t = target(in);
-                        if (t.port == 0) continue;
-                        InetSocketAddress dst = new InetSocketAddress(dialer.resolve(t.host), t.port);
                         long now = System.nanoTime();
-                        allowed.entrySet().removeIf(e -> now - e.getValue() > TimeUnit.MINUTES.toNanos(2));
+                        InetSocketAddress dst;
+                        if (cachedHeader != null && cachedHeader.length == header && now < cacheUntil
+                                && Arrays.equals(cachedHeader, 0, header, buffer, 0, header)) {
+                            dst = cachedDst;
+                        } else {
+                            DataInputStream in = new DataInputStream(new ByteArrayInputStream(buffer, 3, header - 3));
+                            Target t = target(in);
+                            if (t.port == 0) continue;
+                            dst = new InetSocketAddress(dialer.resolve(t.host), t.port);
+                            cachedHeader = Arrays.copyOf(buffer, header);
+                            cachedDst = dst;
+                            cacheUntil = now + TimeUnit.SECONDS.toNanos(60);
+                        }
+                        if (now >= nextPrune) {
+                            allowed.entrySet().removeIf(e -> now - e.getValue() > UDP_IDLE);
+                            nextPrune = now + TimeUnit.SECONDS.toNanos(15);
+                        }
                         if (allowed.size() >= 256 && !allowed.containsKey(dst)) continue;
-                        byte[] payload = read(in, in.available());
                         peer = src; last = now;
                         allowed.put(dst, now);
-                        remote.send(new DatagramPacket(payload, payload.length, dst));
-                        bytes.addAndGet(payload.length);
-                    } catch (IOException | IllegalArgumentException ignored) { errors.incrementAndGet(); }
+                        outgoing.setData(buffer, header, length - header);
+                        outgoing.setSocketAddress(dst);
+                        remote.send(outgoing);
+                        bytes.addAndGet(length - header);
+                    } catch (IOException | IllegalArgumentException ignored) { if (!closed) errors.incrementAndGet(); }
                 }
             } catch (IOException ignored) {} finally { stop(); }
         }
         void receiveRemote() {
-            byte[] buffer = new byte[65507];
+            // Reserve the largest SOCKS5 header in front of the receive buffer.
+            byte[] buffer = new byte[65507 + 22];
+            DatagramPacket incoming = new DatagramPacket(buffer, 22, 65507);
+            DatagramPacket outgoing = new DatagramPacket(buffer, 0);
             try {
                 while (live()) {
-                    DatagramPacket p = new DatagramPacket(buffer, buffer.length);
-                    try { remote.receive(p); } catch (SocketTimeoutException e) { continue; }
-                    Long sent = allowed.get(p.getSocketAddress());
+                    incoming.setData(buffer, 22, 65507);
+                    remote.receive(incoming);
+                    Long sent = allowed.get(incoming.getSocketAddress());
                     InetSocketAddress dst = peer;
-                    if (dst == null || sent == null || System.nanoTime() - sent > TimeUnit.MINUTES.toNanos(2)) continue;
-                    ByteArrayOutputStream b = new ByteArrayOutputStream(p.getLength() + 22);
-                    DataOutputStream out = new DataOutputStream(b);
-                    out.write(new byte[]{0,0,0});
-                    address(out, p.getAddress(), p.getPort());
-                    if (b.size() + p.getLength() > 65507) continue;
-                    out.write(p.getData(), p.getOffset(), p.getLength());
-                    byte[] response = b.toByteArray();
-                    lan.send(new DatagramPacket(response, response.length, dst));
-                    last = System.nanoTime(); bytes.addAndGet(p.getLength());
+                    if (dst == null || sent == null || System.nanoTime() - sent > UDP_IDLE) continue;
+                    byte[] ip = incoming.getAddress().getAddress();
+                    int header = 6 + ip.length, offset = 22 - header;
+                    int length = incoming.getLength();
+                    if (header + length > 65507) continue;
+                    buffer[offset] = buffer[offset+1] = buffer[offset+2] = 0;
+                    buffer[offset+3] = (byte)(ip.length == 4 ? 1 : 4);
+                    System.arraycopy(ip, 0, buffer, offset+4, ip.length);
+                    int port = incoming.getPort();
+                    buffer[20] = (byte)(port >>> 8); buffer[21] = (byte)port;
+                    outgoing.setData(buffer, offset, header+length);
+                    outgoing.setSocketAddress(dst);
+                    lan.send(outgoing);
+                    last = System.nanoTime(); bytes.addAndGet(length);
                 }
             } catch (IOException ignored) {} finally { stop(); }
         }
     }
+    static int udpHeaderLength(byte[] b, int length) {
+        if (length < 4 || length > b.length || b[0] != 0 || b[1] != 0 || b[2] != 0) return -1;
+        int type = b[3] & 255, n;
+        if (type == 1) n = 10;
+        else if (type == 4) n = 22;
+        else if (type == 3 && length >= 5 && b[4] != 0) n = 7 + (b[4] & 255);
+        else return -1;
+        return length >= n ? n : -1;
+    }
+
     static boolean publicDestination(InetAddress a) {
         if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
                 || a.isSiteLocalAddress() || a.isMulticastAddress()) return false;
@@ -276,6 +339,6 @@ final class SocksRelay implements Closeable {
         closed = true;
         try { server.close(); } catch (IOException ignored) {}
         for (Closeable c : sockets) try { c.close(); } catch (IOException ignored) {}
-        sockets.clear(); pool.shutdownNow();
+        sockets.clear(); pool.shutdownNow(); reaper.shutdownNow();
     }
 }

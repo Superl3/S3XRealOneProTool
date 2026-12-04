@@ -2,7 +2,7 @@ package io.github.superl3.puckbridge;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-/** Authenticated SOCKS handshake and external TCP CONNECT; does not claim VPN or UDP success. */
+/** Authenticated local health probe. No external connection or cellular radio traffic. */
 final class SocksProbe {
     interface SocketProvider { Socket open() throws IOException; }
     static long test(SocketProvider factory,PairingProfile p) throws IOException {
@@ -17,8 +17,8 @@ final class SocksProbe {
             byte[] password=p.token.getBytes(StandardCharsets.US_ASCII);
             out.writeByte(1);out.writeByte(4);out.writeBytes("puck");out.writeByte(password.length);out.write(password);out.flush();
             if(in.readUnsignedByte()!=1||in.readUnsignedByte()!=0)throw new IOException("Auth rejected");
-            out.write(new byte[]{5,1,0,1,1,1,1,1});out.writeShort(443);out.flush();
-            if(in.readUnsignedByte()!=5||in.readUnsignedByte()!=0||in.readUnsignedByte()!=0)throw new IOException("CONNECT rejected");
+            out.write(new byte[]{5,(byte)0xf0,0,1,0,0,0,0});out.writeShort(0);out.flush();
+            if(in.readUnsignedByte()!=5||in.readUnsignedByte()!=0||in.readUnsignedByte()!=0)throw new IOException("Health rejected");
             int type=in.readUnsignedByte();
             int len=type==1?4:type==4?16:type==3?in.readUnsignedByte():-1;
             if(len<=0)throw new IOException("Bad reply");

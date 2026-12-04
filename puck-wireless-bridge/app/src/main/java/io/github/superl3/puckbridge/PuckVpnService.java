@@ -22,6 +22,20 @@ public final class PuckVpnService extends VpnService {
     private boolean stopping, started, probing, manual, foreground;
     private int generation;
     private int failedProbes;
+    private long lastRx;
+    private Network bound;
+    private final Runnable healthTask=this::healthCheck;
+    private void scheduleHealth(long delay){
+        if(stopping)return;main.removeCallbacks(healthTask);main.postDelayed(healthTask,delay);
+    }
+    private void healthCheck(){
+        if(stopping||wifi==null)return;
+        if(started&&failedProbes==0)try{
+            long[] stats=NativeTunnel.stats();
+            if(stats!=null&&stats.length==4&&stats[3]>lastRx){lastRx=stats[3];scheduleHealth(60000);return;}
+        }catch(Throwable ignored){}
+        probe();
+    }
     private String status="Idle";
     private long lastProbe=-1;
     @Override public int onStartCommand(Intent i,int flags,int id){
@@ -39,14 +53,14 @@ public final class PuckVpnService extends VpnService {
                 .addAction(new Notification.Action.Builder(null,"Disconnect",stop).build()).setOngoing(true).build());
             foreground=true;
             requestWifi();
-            main.postDelayed(this::tick,2000);
+            // Network callbacks drive initial connection and recovery.
         }catch(Exception e){finish("VPN startup: "+e.getClass().getSimpleName());}
         return START_NOT_STICKY;
     }
     private void requestWifi(){
         if(stopping)return;
         if(callback!=null)try{cm.unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}
-        wifi=null; generation++;
+        wifi=null; main.removeCallbacks(healthTask);generation++;
         int epoch=generation;
         NetworkRequest.Builder b=new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -66,12 +80,12 @@ public final class PuckVpnService extends VpnService {
                 if(manual)main.post(()->{
                     if(stopping||epoch!=generation)return;
                     if(matchesJoinedWifi(caps))selected(n);
-                    else if(n.equals(wifi)){wifi=null;publish("Wi-Fi no longer matches paired SSID; waiting");}
+                    else if(n.equals(wifi)){finish("Paired Wi-Fi identity changed; reconnect explicitly");}
                 });
             }
             @Override public void onLost(Network n){main.post(()->{
                 if(stopping||epoch!=generation||!n.equals(wifi))return;
-                wifi=null;publish("Wi-Fi lost; waiting for reconnect; VPN remains closed to upstream");
+                wifi=null;main.removeCallbacks(healthTask);publish("Wi-Fi lost; waiting for reconnect");
                 main.postDelayed(()->{if(!stopping&&epoch==generation&&wifi==null)requestWifi();},5000);
             });}
             @Override public void onUnavailable(){main.post(()->{
@@ -108,14 +122,18 @@ public final class PuckVpnService extends VpnService {
                 if(stopping||epoch!=generation||!target.equals(wifi))return;
                 if(result<0){
                     failedProbes++;publish("Phone relay unavailable; retrying ("+failedProbes+")");
-                    return;
+                    scheduleHealth(Math.min(60000,2000L << Math.min(failedProbes-1,5)));return;
                 }
                 failedProbes=0;lastProbe=result;
                 // Native sockets are created in this dedicated process. Bind before starting them.
-                if(!cm.bindProcessToNetwork(target)){publish("Failed to bind VPN upstream; retrying");return;}
-                if(tun!=null)setUnderlyingNetworks(new Network[]{target});
+                if(!target.equals(bound)){
+                    if(!cm.bindProcessToNetwork(target)){publish("Failed to bind VPN upstream; retrying");scheduleHealth(5000);return;}
+                    bound=target;
+                    if(tun!=null)setUnderlyingNetworks(new Network[]{target});
+                }
                 if(!started)establishTunnel(target);
-                else publish("Relay authenticated; TCP CONNECT "+lastProbe+" ms; VPN engine running");
+                else publish("Relay authenticated; local health "+lastProbe+" ms; VPN engine running");
+                scheduleHealth(60000);
             });
         });
     }
@@ -135,7 +153,7 @@ public final class PuckVpnService extends VpnService {
             String config="tunnel:\n  mtu: 1400\n  ipv4: 198.18.0.1\n  ipv6: 'fc00::1'\n  icmp: 'off'\n"
                 +"socks5:\n  port: 1080\n  address: '"+profile.host+"'\n  udp: 'udp'\n  username: 'puck'\n  password: '"+profile.token+"'\n"
                 +"misc:\n  max-session-count: 64\n  connect-timeout: 10000\n  tcp-read-write-timeout: 180000\n  udp-read-write-timeout: 60000\n  log-level: error\n";
-            started=true;publish("Relay authenticated; TCP CONNECT "+lastProbe+" ms; starting VPN engine");
+            started=true;publish("Relay authenticated; local health "+lastProbe+" ms; starting VPN engine");
             Thread engine=new Thread(()->{
                 int code=-999;
                 try{code=NativeTunnel.run(config,fd);}catch(Throwable ignored){}
@@ -144,15 +162,6 @@ public final class PuckVpnService extends VpnService {
             },"PuckNativeVpn");
             engine.start();
         }catch(Exception e){finish("VPN establish: "+e.getClass().getSimpleName());}
-    }
-    private long nextProbe;
-    private void tick(){
-        if(stopping)return;
-        if(wifi!=null && SystemClock.elapsedRealtime()>=nextProbe){
-            nextProbe=SystemClock.elapsedRealtime()+(failedProbes>0?5000:30000);probe();
-        }
-        if(started&&wifi!=null&&failedProbes==0)publish(status);
-        main.postDelayed(this::tick,5000);
     }
     private void publish(String s){
         status=s;

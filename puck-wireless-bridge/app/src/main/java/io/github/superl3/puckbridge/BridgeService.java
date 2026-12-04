@@ -25,7 +25,22 @@ public final class BridgeService extends Service {
     private PowerManager.WakeLock wake;
     private boolean stopping, validated, creating, keepAwake;
     private long retryAfter;
-    private int retries;
+    private int retries, frequency;
+    private boolean prefer5, registered, polling, p2pEnabled = true;
+    private final Runnable pollTask = this::poll;
+    private final BroadcastReceiver p2pEvents = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION.equals(i.getAction())) {
+                p2pEnabled = i.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, WifiP2pManager.WIFI_P2P_STATE_ENABLED) == WifiP2pManager.WIFI_P2P_STATE_ENABLED;
+            }
+            schedulePoll(0);
+        }
+    };
+    private void schedulePoll(long delay) {
+        if (stopping) return;
+        handler.removeCallbacks(pollTask);
+        handler.postDelayed(pollTask, delay);
+    }
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int id) {
         if(i!=null && "STOP".equals(i.getAction())) {status="Stopped"; stopSelf();return START_NOT_STICKY;}
@@ -41,6 +56,7 @@ public final class BridgeService extends Service {
             profile=PairingProfile.load(this,"phone");
             if(profile==null){profile=PairingProfile.fresh(); PairingProfile.save(this,"phone",profile);}
             keepAwake=i!=null && i.getBooleanExtra("awake",false);
+            prefer5=i!=null && i.getBooleanExtra("prefer5",false);
             if(keepAwake){
                 wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PuckBridge:active");
                 wake.setReferenceCounted(false);
@@ -69,18 +85,27 @@ public final class BridgeService extends Service {
             if(p2p==null){fatal("Wi-Fi Direct unavailable");return START_NOT_STICKY;}
             channel=p2p.initialize(this,getMainLooper(),()->fatal("P2P channel disconnected; restart"));
             if(channel==null){fatal("P2P initialization failed");return START_NOT_STICKY;}
+            IntentFilter events = new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
+            events.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(p2pEvents, events, Context.RECEIVER_EXPORTED);
+            else registerReceiver(p2pEvents, events);
+            registered = true;
             poll();
         }catch(Exception e){fatal("Startup: "+e.getClass().getSimpleName());}
         return START_NOT_STICKY;
     }
     private void poll(){
         if(stopping)return;
+        if(polling){schedulePoll(1000);return;}
+        if(!p2pEnabled){dropRelay("Wi-Fi Direct disabled; waiting for system event");local=null;return;}
+        polling=true;
         try{
             p2p.requestGroupInfo(channel,g->{
+                polling=false;
                 if(stopping)return;
                 boolean ours=g!=null && g.isGroupOwner() && profile.ssid.equals(g.getNetworkName());
                 if(ours){
-                    creating=false; retries=0;
+                    creating=false; retries=0; frequency=g.getFrequency();
                     InetAddress found=null;
                     try {
                         NetworkInterface ni=NetworkInterface.getByName(g.getInterface());
@@ -104,17 +129,19 @@ public final class BridgeService extends Service {
                     if(g!=null){status="Other P2P group active; disconnect it manually"; }
                     else if(!creating && SystemClock.elapsedRealtime()>=retryAfter)createGroup();
                 }
-                if(!stopping)handler.postDelayed(this::poll,relay==null?2000:5000);
+                if(!stopping) schedulePoll(relay!=null?60000:local!=null&&!validated?60000:Math.max(2000,Math.min(30000,retryAfter-SystemClock.elapsedRealtime())));
             });
         }catch(RuntimeException e){fatal("P2P query: "+e.getClass().getSimpleName());}
     }
     private void createGroup(){
         creating=true;
         try{
-            WifiP2pConfig cfg=new WifiP2pConfig.Builder().setNetworkName(profile.ssid).setPassphrase(profile.pass).build();
+            WifiP2pConfig.Builder builder=new WifiP2pConfig.Builder().setNetworkName(profile.ssid).setPassphrase(profile.pass);
+            if(prefer5 && retries==0)builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ);
+            WifiP2pConfig cfg=builder.build();
             p2p.createGroup(channel,cfg,new WifiP2pManager.ActionListener(){
-                @Override public void onSuccess(){if(stopping){removeOwnGroup();return;}creating=false;retryAfter=SystemClock.elapsedRealtime()+8000;status="Waiting for private group";}
-                @Override public void onFailure(int reason){if(stopping)return;creating=false;retryAfter=SystemClock.elapsedRealtime()+Math.min(30000,2000L<<Math.min(++retries,4));status="P2P create failed ("+reason+"); retry scheduled";}
+                @Override public void onSuccess(){if(stopping){removeOwnGroup();return;}creating=false;retryAfter=SystemClock.elapsedRealtime()+8000;status="Waiting for private group";schedulePoll(1000);}
+                @Override public void onFailure(int reason){if(stopping)return;creating=false;retryAfter=SystemClock.elapsedRealtime()+Math.min(30000,2000L<<Math.min(++retries,4));status="P2P create failed ("+reason+"); retry scheduled (auto band)";schedulePoll(Math.max(2000,retryAfter-SystemClock.elapsedRealtime()));}
             });
         }catch(RuntimeException e){creating=false;fatal("P2P creation: "+e.getClass().getSimpleName());}
     }
@@ -143,7 +170,7 @@ public final class BridgeService extends Service {
             PairingProfile current=profile.withHost(local.getHostAddress());
             pairingCode=current.code();
             config="Wi-Fi: "+current.ssid+"\nWi-Fi password: "+current.pass+"\nSOCKS5: "+current.host+":1080\nUser: puck\nPassword: "+current.token;
-            status="Relay listening; PUCK internet not verified";
+            status="Relay listening | "+frequency+" MHz | PUCK internet not verified";
             if(wake!=null&&!wake.isHeld())wake.acquire(30*60*1000L);
         }catch(Exception e){dropRelay("Relay bind failed; retrying: "+e.getClass().getSimpleName());}
     }
@@ -161,6 +188,7 @@ public final class BridgeService extends Service {
     }
     @Override public void onDestroy(){
         stopping=true;handler.removeCallbacksAndMessages(null);
+        if(registered){try{unregisterReceiver(p2pEvents);}catch(RuntimeException ignored){} registered=false;}
         String reason=status;dropRelay(reason);running=false;
         if(cm!=null&&callback!=null)try{cm.unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}
         removeOwnGroup();
