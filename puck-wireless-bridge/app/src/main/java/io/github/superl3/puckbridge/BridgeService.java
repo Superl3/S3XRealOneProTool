@@ -21,7 +21,7 @@ public final class BridgeService extends Service {
     private final Runnable validateTask=this::validateCellular;
     private boolean validationInFlight, frameworkValidated;
     private int cellularEpoch, validationFailures;
-    private long validationStarted, cellularDeadline;
+    private long cellularDeadline;
     private long groupDeadline, createDeadline;
     private int createEpoch, queryFailures, bindFailures;
     private boolean removingLegacy;
@@ -127,13 +127,17 @@ public final class BridgeService extends Service {
     }
     private void observeCellular(Network n,NetworkCapabilities caps){
         if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)){
+            if(validated)cellularDeadline=SystemClock.elapsedRealtime()+60000;
             validated=false;frameworkValidated=false;cellularReady=false;cellularStage="셀룰러 인터넷 대기";dropRelay("Cellular Internet capability missing");return;
         }
         boolean os=caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         if(os){frameworkValidated=true;validated=true;cellularReady=true;cellularStage="모바일 데이터 연결됨";handler.removeCallbacks(validateTask);maybeStart();return;}
-        if(frameworkValidated||caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)){
+        if(frameworkValidated||(validated&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))){
             frameworkValidated=false;validated=false;cellularReady=false;dropRelay("Cellular validation lost");
             cellularDeadline=SystemClock.elapsedRealtime()+60000;validationFailures=0;
+        }
+        if(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)){
+            cellularStage="모바일 데이터 로그인/인증 필요";handler.removeCallbacks(validateTask);return;
         }
         if(validated){cellularStage="모바일 데이터 연결됨 (직접 검사)";maybeStart();return;}
         cellularStage="모바일 데이터 인터넷 확인 중";
@@ -153,7 +157,8 @@ public final class BridgeService extends Service {
                 if(stopping||epoch!=cellularEpoch||!n.equals(mobile))return;
                 validationInFlight=false;
                 if(validated)return;
-                if(pass){validated=true;cellularReady=true;cellularStage="모바일 데이터 연결됨 (직접 검사)";validationFailures=0;maybeStart();}
+                NetworkCapabilities current=cm.getNetworkCapabilities(n);
+                if(pass&&current!=null&&current.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&!current.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)){validated=true;cellularReady=true;cellularStage="모바일 데이터 연결됨 (직접 검사)";validationFailures=0;maybeStart();}
                 else{cellularStage="모바일 데이터 인터넷 확인 실패 ("+(++validationFailures)+")";handler.postDelayed(validateTask,Math.min(30000,3000L<<Math.min(validationFailures-1,3)));}
             });
         });
@@ -187,10 +192,15 @@ public final class BridgeService extends Service {
                         if(!found.equals(local)){dropRelay("Group address changed");local=found;}
                         wifiReady=true;wifiStage="Wi-Fi Direct 연결 준비 ("+frequency+" MHz)";maybeStart();
                     }else{
+                        // An existing relay with a temporarily redacted interface is rechecked against
+                        // the framework's group-owner address; never bind to a guessed interface.
                         p2p.requestConnectionInfo(channel,info->{
-                            if(stopping || pollEpoch!=epoch || info==null || !info.groupFormed || !info.isGroupOwner
-                                    || !(info.groupOwnerAddress instanceof Inet4Address)
-                                    || !PairingProfile.privateIpv4(info.groupOwnerAddress.getHostAddress()))return;
+                            if(stopping || pollEpoch!=epoch)return;
+                            if(info==null||!info.groupFormed||!info.isGroupOwner||!(info.groupOwnerAddress instanceof Inet4Address)
+                                    || !PairingProfile.privateIpv4(info.groupOwnerAddress.getHostAddress())){
+                                if(wifiReady){wifiReady=false;groupDeadline=SystemClock.elapsedRealtime()+60000;local=null;dropRelay("Group address unavailable");}
+                                schedulePoll(2000);return;
+                            }
                             if(!info.groupOwnerAddress.equals(local)){dropRelay("Group address changed");local=info.groupOwnerAddress;}
                             wifiReady=true;wifiStage="Wi-Fi Direct 연결 준비 ("+frequency+" MHz)";maybeStart();
                         });

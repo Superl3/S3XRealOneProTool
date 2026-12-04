@@ -1,4 +1,4 @@
-# Real-device acceptance matrix (0.4 alpha)
+# Real-device acceptance matrix (0.5 alpha)
 Record phone/Puck Android build, APK SHA, transport, redacted status and outcome. Never record pairing code/password, Bluetooth MAC or personal traffic. Use wireless ADB only if already configured, no USB required for operation.
 
 | ID | Test | PASS criterion | Initial state |
@@ -41,3 +41,11 @@ Compare 0.2, 0.3 auto-band and 0.3 prefer-5GHz, against ordinary Android hotspot
 - U05: existing exact saved Wi-Fi joined -> VPN prompt only after match. Different network / redacted SSID -> no credentials sent. Test Android 10 legacy Wi-Fi IP identity fallback and Android 12+ callback identity.
 - U06: cancel, back, screen rotation, location denial and VPN consent denial leave understandable UI; no automatic repeated consent dialogs. Test foreground return from Settings and service reconnect.
 - U07: previous specifier failure -> saved Wi-Fi path instead of immediate service termination. Test OEM rejection of no-internet Wi-Fi explicitly. All UX hardware results NOT_RUN until actual PUCK validation.
+
+## 0.5 startup and pairing regression gates
+- H01: Wi-Fi disabled, no SIM/data, group BUSY/unsupported, missing group callback, group with no owner IP, occupied relay port; show exact failing stage and do not remain indefinitely preparing.
+- H02: verify configured group auto/2.4GHz retry, no removal of unrelated group; group IP and relay only on the intended local interface.
+- H03: OS cellular validation missing: bounded HTTPS 204 fallback uses cellular Network only, stops probes once ready; reject captive portal or failed TLS.
+- B01: phone server actually ready before PUCK connects, five bounded secure retries, error includes failed phase; reject wrong bonded peer.
+- B02: reverse secure pairing (PUCK listener, phone client); test cancel, timeout and no insecure fallback.
+- UI01: phone and PUCK role cards, static illustrations, phase progress, pairing messages, hidden unused credential cards. Check actual PUCK viewport and focus navigation.

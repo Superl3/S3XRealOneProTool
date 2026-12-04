@@ -1,4 +1,4 @@
-# PUCK Wireless Bridge — 0.4 alpha
+# PUCK Wireless Bridge — 0.5 alpha
 
 Standalone phone/Puck app (one APK, two roles). Separate from Eye Tools direct-Aura work. Android 10+; no USB tether, root, cloud server or ordinary Internet-sharing hotspot. The phone runs a temporary WPA2 Wi-Fi Direct group and a cellular-bound authenticated SOCKS5 relay. The PUCK joins as a Wi-Fi client; an Android VpnService routes IPv4/IPv6 through a pinned native HEV tunnel. The phone may expose a local Wi-Fi AP-like P2P group, but does not enable system tethering.
 
@@ -28,3 +28,11 @@ Pairing is stored locally using Android Keystore AES-GCM, no backup. Reset phone
 ## Build
 
 CI builds from the immutable HEV commit `0a05221275a51a884d93328c55fc2fbc9e9b6974` (SocksTun 8.0's engine) with pinned NDK 29.0.14206865, recursive pinned submodules, and a small JNI blocking adapter. Upstream and dependency license files are packaged in APK assets. The wrapper avoids the upstream async stop's unbounded wait if init fails; Android terminates only the dedicated VPN process on stop. For local build run `bash native/build.sh` before `gradle :app:testDebugUnitTest :app:assembleDebug` (Linux environment, SDK 35 + NDK). If integrated VPN fails, [upstream SocksTun 8.0](https://github.com/heiher/sockstun/releases/tag/8.0) remains a separate diagnostic client; use Global, IPv4, UDP over UDP, DNS 1.1.1.1, remote DNS off, host and credentials displayed by phone.
+
+## 0.5 startup and pairing troubleshooting
+
+Phone startup now displays independent cellular, Wi-Fi Direct group/address and relay phases. The group request watchdog retries after 12 seconds, and a 60-second startup/recovery deadline ends a stuck attempt with a visible error. After repeated group failures it tries 2.4 GHz as an alternate band. It never removes another application's group. If Android does not validate the requested cellular network, a bounded network-bound HTTPS 204 check is used during startup/recovery only; no normal-operation external health timer was reintroduced. A captive portal is not accepted. Wi-Fi and mobile data must be enabled. On some OEM builds enabling location in Settings is required.
+
+For Bluetooth, choose the correct bonded device using its name and last two address octets. The phone reports when its secure RFCOMM listener is actually open; PUCK retries secure connection up to five times, with per-attempt watchdogs and phase/error details. If the usual direction fails, use Troubleshooting > reverse pairing on PUCK first (PUCK listens), then the matching option on phone (phone connects). No insecure RFCOMM downgrade: credentials must remain encrypted and authenticated. The manual full profile input remains an advanced fallback. Existing 0.4 PB2 profiles and numeric Wi-Fi passwords are retained, so 0.4 users do not need re-pairing merely for this update.
+
+Card layouts use static Android vector assets, no animated network effects or external image loads. Hardware results remain unverified until phone and PUCK are tested.

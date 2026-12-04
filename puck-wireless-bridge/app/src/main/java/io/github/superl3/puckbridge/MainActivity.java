@@ -355,14 +355,15 @@ public final class MainActivity extends Activity {
         chooseBonded(offer);
     }
     private void chooseBonded(boolean offer){
+        if(btBusy){toast("현재 페어링을 취소한 후 다시 시도하세요.");return;}
         if(offer&&BridgeService.pairingCode.isEmpty()){toast("공유를 먼저 시작하세요.");return;}
-        if(!offer&&isVpnRunning()){toast("VPN 연결을 먼저 끊으세요.");return;}
+        if(!offer&&(isVpnRunning()||connecting)){toast("연결을 먼저 끊으세요.");return;}
         try{
             BluetoothManager bm=getSystemService(BluetoothManager.class);BluetoothAdapter adapter=bm==null?null:bm.getAdapter();
             if(adapter==null||!adapter.isEnabled()){toast("Bluetooth를 켜고 기기를 페어링하세요.");open(Settings.ACTION_BLUETOOTH_SETTINGS);return;}
             ArrayList<BluetoothDevice> devices=new ArrayList<>(adapter.getBondedDevices());
             if(devices.isEmpty()){toast("Bluetooth 설정에서 휴대폰과 PUCK를 먼저 페어링하세요.");open(Settings.ACTION_BLUETOOTH_SETTINGS);return;}
-            String[] names=new String[devices.size()];for(int i=0;i<devices.size();i++){BluetoothDevice d=devices.get(i);String name=d.getName();String address=d.getAddress();names[i]=(name==null?"등록된 기기":name)+" ("+address.substring(Math.max(0,address.length()-5))+")";}
+            String[] names=new String[devices.size()];for(int i=0;i<devices.size();i++){BluetoothDevice d=devices.get(i);String name=d.getName();String address=d.getAddress();String tail=address==null?"?":address.substring(Math.max(0,address.length()-5));names[i]=(name==null?"등록된 기기":name)+" ("+tail+")";}
             new AlertDialog.Builder(this).setTitle(offer?(reversePair?"PUCK 대기 후 선택":"내 PUCK 선택"):(reversePair?"대기할 휴대폰 선택":"내 휴대폰 선택")).setItems(names,(d,index)->{
                 BluetoothDevice selected=devices.get(index);
                 btBusy=true;pairingMessage=offer?"페어링 준비 중":"휴대폰 연결 준비 중";refresh();
@@ -400,7 +401,7 @@ public final class MainActivity extends Activity {
                 else if(n==4)diagnostics();
                 else switchRole();
             }else{
-                if(n==0)bluetoothPermission(false);
+                if(n==0){reversePair=false;bluetoothPermission(false);}
                 else if(n==1)manualProfile();
                 else if(n==2){if(profile==null){toast("먼저 페어링하세요.");return;}if(isVpnRunning()){toast("VPN 연결을 먼저 끊으세요.");return;}settings.edit().remove("savedWifi").apply();advancedDirect=false;permissions(2);}
                 else if(n==3){if(profile==null||isVpnRunning()){toast("페어링하고 기존 VPN을 끊으세요.");return;}advancedDirect=true;permissions(2);}
