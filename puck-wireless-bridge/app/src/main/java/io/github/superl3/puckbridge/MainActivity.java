@@ -52,9 +52,9 @@ public final class MainActivity extends Activity {
         title(layout,"1 / Phone host");
         awake=new CheckBox(this);awake.setText("Keep CPU awake for up to 30 min per active relay (battery cost)");layout.addView(awake);
         start=button(layout,"Start phone bridge",()->permissions(1));
-        button(layout,"Stop phone bridge",()->{BridgeService.status="Stopped";stopService(new Intent(this,BridgeService.class));});
+        button(layout,"Stop phone bridge",()->{btPairing.cancel();BridgeService.status="Stopped";stopService(new Intent(this,BridgeService.class));});
         forget=button(layout,"Reset phone pairing",()->new AlertDialog.Builder(this).setMessage("Invalidate stored pairing? Disconnect and re-pair PUCK afterwards.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,w)->{PairingProfile.forget(this,"phone");BridgeService.status="Pairing reset";}).show());
+            .setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,w)->{btPairing.cancel();PairingProfile.forget(this,"phone");BridgeService.status="Pairing reset";}).show());
         status=label(layout,"Stopped");config=label(layout,"");config.setTextIsSelectable(true);
         button(layout,"Copy private pairing code",()->{
             String code=BridgeService.pairingCode;
@@ -75,7 +75,7 @@ public final class MainActivity extends Activity {
         manual=new CheckBox(this);manual.setText("Use manually joined Wi-Fi (exact SSID must be visible)");layout.addView(manual);
         button(layout,"Wi-Fi settings",()->open(Settings.ACTION_WIFI_SETTINGS));
         button(layout,"Connect VPN / reconnect",()->permissions(2));
-        button(layout,"Disconnect VPN",()->stopService(new Intent(this,PuckVpnService.class)));
+        button(layout,"Disconnect VPN",()->{stopService(new Intent(this,PuckVpnService.class));vpnStatus.setText("Disconnect requested");});
         button(layout,"Forget PUCK pairing",()->{PairingProfile.forget(this,"puck");pair.setText("");});
         vpnStatus=label(layout,"VPN not verified");
         title(layout,"3 / Bluetooth PAN fallback");
@@ -165,7 +165,7 @@ public final class MainActivity extends Activity {
         permissionAction=action;
         if(checkSelfPermission(wifiPermission())!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{wifiPermission()},10);return;}
         if(action==2&&manual.isChecked()&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION},12);return;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},12);return;
         }
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},11);return;
@@ -178,6 +178,7 @@ public final class MainActivity extends Activity {
             try{startForegroundService(new Intent(this,BridgeService.class).putExtra("awake",awake.isChecked()));}catch(RuntimeException e){toast("Host start failed");}
         }else{
             if(BridgeService.running){toast("Stop phone bridge first");return;}
+            if(isVpnRunning()){toast("VPN already running; disconnect before changing pairing");return;}
             try{
                 pending=PairingProfile.parse(pair.getText().toString());PairingProfile.save(this,"puck",pending);
                 Intent consent=VpnService.prepare(this);
@@ -207,7 +208,8 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         IntentFilter f=new IntentFilter(PuckVpnService.ACTION_STATUS);
-        if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,PuckVpnService.STATUS_PERMISSION,null,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f,PuckVpnService.STATUS_PERMISSION,null);
+        if(!isVpnRunning())vpnStatus.setText("VPN stopped");
         handler.post(refresh);
     }
     @Override protected void onStop(){handler.removeCallbacks(refresh);btPairing.cancel();unregisterReceiver(receiver);super.onStop();}

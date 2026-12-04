@@ -49,7 +49,7 @@ public final class BridgeService extends Service {
             callback=new ConnectivityManager.NetworkCallback(){
                 @Override public void onAvailable(Network n){handler.post(()->{
                     if(stopping)return;
-                    if(mobile==null){mobile=n;NetworkCapabilities c=cm.getNetworkCapabilities(n);
+                    if(!n.equals(mobile)){if(mobile!=null)dropRelay("Cellular network changed");mobile=n;NetworkCapabilities c=cm.getNetworkCapabilities(n);
                         validated=c!=null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);maybeStart();}
                 });}
                 @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){handler.post(()->{

@@ -10,6 +10,7 @@ import java.util.concurrent.*;
 
 /** Client role lives in :vpn. Native engine and process network binding never affect phone role. */
 public final class PuckVpnService extends VpnService {
+    static final String STATUS_PERMISSION="io.github.superl3.puckbridge.STATUS_PERMISSION";
     static final String ACTION_STATUS="io.github.superl3.puckbridge.VPN_STATUS";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -63,7 +64,9 @@ public final class PuckVpnService extends VpnService {
             }
             @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){
                 if(manual)main.post(()->{
+                    if(stopping||epoch!=generation)return;
                     if(matchesJoinedWifi(caps))selected(n);
+                    else if(n.equals(wifi)){wifi=null;publish("Wi-Fi no longer matches paired SSID; waiting");}
                 });
             }
             @Override public void onLost(Network n){main.post(()->{
@@ -158,7 +161,7 @@ public final class PuckVpnService extends VpnService {
             long[] v=NativeTunnel.stats();
             if(v!=null&&v.length==4)detail+="\nVPN TX "+v[1]+" B | RX "+v[3]+" B";
         }catch(Throwable ignored){}
-        sendBroadcast(new Intent(ACTION_STATUS).setPackage(getPackageName()).putExtra("status",detail));
+        sendBroadcast(new Intent(ACTION_STATUS).setPackage(getPackageName()).putExtra("status",detail),STATUS_PERMISSION);
     }
     private void finish(String s){
         if(stopping)return;
