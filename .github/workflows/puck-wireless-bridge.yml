@@ -6,6 +6,11 @@ on:
   pull_request:
     paths: ['puck-wireless-bridge/**', '.github/workflows/puck-wireless-bridge.yml']
   workflow_dispatch:
+    inputs:
+      stable_test_signing:
+        description: 'Use owner-approved persistent test signing (not a production release)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -86,3 +91,9 @@ jobs:
           name: Puck-Wireless-Bridge-tests
           path: puck-wireless-bridge/app/build/test-results/testDebugUnitTest
           if-no-files-found: warn
+  stable-test-signing:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'Superl3/S3XRealOneProTool' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/integration/eye-tools-puck-compat') && inputs.stable_test_signing }}
+    needs: build
+    uses: ./.github/workflows/stable-test-signing.yml
+    with:
+      app: bridge
