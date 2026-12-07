@@ -14,6 +14,10 @@ Aura 직결 연구, DeX 리모컨과 수동 Zone 선택, 하드웨어 제어 및
 - **XREAL Bridge**: 기존 Puck Wireless Bridge (패키지 `io.github.superl3.puckbridge`), [연결 가이드](puck-wireless-bridge/README.md).
 - 앱 이름과 런처 아이콘만 갱신하며 패키지 ID, 서명 설정, 프로토콜 및 기존 데이터 경로는 유지합니다. 이 프로젝트는 XREAL 공식 앱이 아닙니다. 기존 배포 APK에는 이전 이름이 표시됩니다.
 
+### 테마 아이콘
+
+두 앱 모두 Android 13(API 33) 이상에서 전용 투명 단색 벡터를 Adaptive Icon의 `monochrome` 레이어로 제공합니다. 시스템 테마 아이콘을 지원하는 런처에서 사용자 테마에 맞춰 색상이 변경됩니다. 기존 컬러 아이콘 및 Android 12 이하의 Adaptive Icon은 유지됩니다. Samsung One UI / Good Lock Theme Park의 실제 적용 및 기존 아이콘팩 갱신은 기기에서 별도로 확인해야 합니다.
+
 ## APK 설치
 
 아래 저장소 내 APK는 기존 0.7.1 배포본이며 통합 main의 최신 소스 빌드가 아닙니다. 최신 통합 소스의 APK는 성공한 Eye Tools Android CI (기존 워크플로 이름)의 아티팩트를 확인하세요.
