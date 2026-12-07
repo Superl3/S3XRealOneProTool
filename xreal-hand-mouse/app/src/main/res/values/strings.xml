@@ -370,4 +370,6 @@
     <string name="pref_remote_tap_drag">Tap, then touch and slide to drag</string>
     <string name="pref_remote_tap_drag_sum">On the Remote touchpad, a touch that lands right after a tap (within 0.25 s) and slides drags from where it landed, like a laptop touchpad. Lifting it without sliding is a double click. Holding still before sliding drags either way.</string>
     <string name="tile_outdoor_fx">Outdoor FX · DeX Lift</string>
+    <string name="settings_section_collapsed">Collapsed</string>
+    <string name="settings_section_expanded">Expanded</string>
 </resources>

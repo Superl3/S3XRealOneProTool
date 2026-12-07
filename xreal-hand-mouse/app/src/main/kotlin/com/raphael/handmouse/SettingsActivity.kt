@@ -19,6 +19,7 @@ import androidx.appcompat.widget.TooltipCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroupAdapter
+import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceViewHolder
 import androidx.recyclerview.widget.RecyclerView
@@ -64,6 +65,22 @@ class SettingsActivity : AppCompatActivity() {
 
     class SettingsFragment : PreferenceFragmentCompat() {
         private val buttonKeys = listOf(KEY_BTN_RECORD, KEY_BTN_PHOTO, KEY_BTN_TRACKING)
+        private val expandedSectionsKey = "eye.settings.expanded_sections"
+
+        private fun sections(group: PreferenceGroup): List<ExpandableSettingsCategory> = buildList {
+            for (i in 0 until group.preferenceCount) {
+                val child = group.getPreference(i)
+                if (child is ExpandableSettingsCategory) add(child)
+                if (child is PreferenceGroup) addAll(sections(child))
+            }
+        }
+
+        override fun onSaveInstanceState(outState: Bundle) {
+            super.onSaveInstanceState(outState)
+            outState.putStringArrayList(expandedSectionsKey, ArrayList(
+                sections(preferenceScreen).filter { it.sectionExpanded }.mapNotNull { it.key }
+            ))
+        }
         private var sensorManager: SensorManager? = null
         private val ambientLightListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
@@ -186,6 +203,13 @@ class SettingsActivity : AppCompatActivity() {
                     if (pref.key != "display_settings") screen.removePreference(pref)
                 }
             }
+            // All general sections start closed. The dedicated dimming shortcut remains
+            // expanded so that it still opens directly to its controls. These are view-only
+            // choices: never write disclosure state to the production SharedPreferences.
+            val expanded = savedInstanceState?.getStringArrayList(expandedSectionsKey)?.toSet()
+                ?: if (requireActivity().intent.getBooleanExtra(EXTRA_DIM_ONLY, false))
+                    setOf("display_settings") else emptySet()
+            sections(preferenceScreen).forEach { it.setSectionExpanded(it.key in expanded) }
             // Button assignment: tap → the next button press anywhere is captured by the
             // accessibility service (it is the only component that sees key events system-wide).
             for (key in buttonKeys) {
