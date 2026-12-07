@@ -138,6 +138,8 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     private lateinit var btnStopCapture: Button
     private lateinit var btnEnhance: Button
     private var lastRecordingUri: Uri? = null
+    private var recorderDetails = ""
+    private var dexDetails = ""
 
     // Só para o HUD de debug (cor do esqueleto) — a lógica de cursor/clique real (Tarefa 4/5)
     // tem sua própria instância no pipeline de produção (CursorPipeline, dono:
@@ -274,9 +276,38 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         // Descriptions are not always-visible text: the "info" button next to a section title opens
         // the full text in a popup, and the title itself carries it as a tooltip (long-press / hover;
         // the system cuts a tooltip at three lines, so the popup is the complete version).
-        bindDescription(R.id.sectionRecorderTitle, R.id.btnInfoRecorder, R.string.recorder_hint)
-        bindDescription(R.id.sectionSetupTitle, R.id.btnInfoSetup, R.string.setup_onetime_note)
+        findViewById<View>(R.id.btnInfoRecorder).setOnClickListener {
+            showHomeInfo(R.string.home_info_record, listOf(getString(R.string.recorder_hint),
+                recorderStatusText.text.toString(), recorderDetails))
+        }
+        findViewById<View>(R.id.btnInfoSetup).setOnClickListener {
+            showHomeInfo(R.string.home_info_capture, listOf(getString(R.string.setup_onetime_note),
+                statusText.text.toString(), captureStatusDetail.text.toString(), countdownText.text.toString()))
+        }
         bindDescription(R.id.sectionBatteryTitle, R.id.btnInfoBattery, R.string.battery_checklist_title)
+        findViewById<View>(R.id.btnInfoDex).setOnClickListener {
+            showHomeInfo(R.string.home_info_dex, listOf(dexDetails, dexDisplayStatusText.text.toString(),
+                getString(R.string.native_dex_reopen_hint),getString(R.string.native_dex_optional_camera),
+                getString(R.string.accessibility_steps)))
+        }
+        findViewById<View>(R.id.btnInfoAccess).setOnClickListener {
+            showHomeInfo(R.string.home_info_access,listOf(accessibilityStatusText.text.toString(),
+                getString(R.string.accessibility_steps)))
+        }
+        findViewById<View>(R.id.btnOpenHardware).setOnClickListener {
+            startActivity(Intent(this, com.raphael.handmouse.aura.AuraHardwareActivity::class.java))
+        }
+        fun bindDisclosure(buttonId:Int, contentId:Int, open:Int, close:Int) {
+            val b=findViewById<Button>(buttonId)
+            val body=findViewById<View>(contentId)
+            b.setOnClickListener {
+                val visible=body.visibility!=View.VISIBLE
+                body.visibility=if(visible) View.VISIBLE else View.GONE
+                b.setText(if(visible) close else open)
+            }
+        }
+        bindDisclosure(R.id.btnMoreTools,R.id.moreTools,R.string.home_more,R.string.home_hide_more)
+        bindDisclosure(R.id.btnToggleLog,R.id.logCard,R.string.home_log,R.string.home_hide_log)
 
         btnRecord.setOnClickListener { toggleRecording() }
         btnOpenSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -431,8 +462,8 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             if (active) R.string.accessibility_status_active else R.string.accessibility_status_inactive
         )
         tintDot(accessibilityDot, if (active) R.color.hm_accent else R.color.hm_error)
-        // The 3 steps are instructions, not a description: shown only while there is something to do.
-        accessibilitySteps.visibility = if (active) View.GONE else View.VISIBLE
+        // Status and actionable button remain visible; instructions are on demand.
+        accessibilitySteps.visibility = View.GONE
         updateNativeDexStatus()
     }
 
@@ -458,13 +489,22 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         val overlay = Settings.canDrawOverlays(this)
         val shell = runCatching { rikka.shizuku.Shizuku.pingBinder() &&
             rikka.shizuku.Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
-        nativeDexStatus.setText(when {
+        dexDetails=getString(when {
             display == null -> R.string.native_dex_waiting
             !accessibility -> R.string.native_dex_accessibility_needed
             !overlay -> R.string.native_dex_overlay_needed
             shell -> R.string.native_dex_ready
             else -> R.string.native_dex_ready_basic
         })
+        nativeDexStatus.setText(when {
+            display == null -> R.string.home_dex_waiting
+            !accessibility -> R.string.home_dex_access
+            !overlay -> R.string.home_dex_overlay
+            shell -> R.string.home_dex_ready
+            else -> R.string.home_dex_basic
+        })
+        tintDot(findViewById<View>(R.id.nativeDexDot),if(display!=null && accessibility && overlay)
+            R.color.hm_accent else R.color.hm_text_secondary)
         btnNativeRemote.setText(when {
             !accessibility -> R.string.native_dex_enable_accessibility
             !overlay -> R.string.native_dex_allow_overlay
@@ -561,7 +601,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     private fun applySetupSectionState() {
         val expanded = prefs.setupSectionExpanded
         setupCard.visibility = if (expanded) View.VISIBLE else View.GONE
-        btnToggleSetup.text = getString(if (expanded) R.string.btn_preview_hide else R.string.btn_preview_show)
+        btnToggleSetup.text = getString(if (expanded) R.string.home_hide_connect else R.string.home_connect_options)
         setupCompleteLabel.visibility = if (prefs.setupCompleted) View.VISIBLE else View.GONE
     }
 
@@ -692,7 +732,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         prefs.previewVisible = visible
         previewCard.visibility = if (visible) View.VISIBLE else View.GONE
         btnTogglePreview.text =
-            getString(if (visible) R.string.btn_preview_hide else R.string.btn_preview_show)
+            getString(if (visible) R.string.home_hide_preview else R.string.home_preview)
         val service = EyeCaptureService.getInstance() ?: return
         // previewFramesEnabled: gate de alocação por frame no serviço (ver Javadoc lá) — segue
         // a visibilidade do preview 1:1.
@@ -706,7 +746,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         prefs.usageVisible = visible
         usageCard.visibility = if (visible) View.VISIBLE else View.GONE
         btnToggleUsage.text =
-            getString(if (visible) R.string.btn_preview_hide else R.string.btn_preview_show)
+            getString(if (visible) R.string.home_hide_guide else R.string.home_guide)
     }
 
     /** Show the Korean or English command list for the selected recognition language. */
@@ -835,10 +875,19 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
 
     // --- Eye Tools fork: recorder card ---
 
+    private fun showHomeInfo(title:Int,parts:List<String>) {
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle(title)
+            .setMessage(parts.filter { it.isNotBlank() }.joinToString("\n\n"))
+            .setPositiveButton(android.R.string.ok,null).show()
+    }
+
     private fun bindDescription(titleId: Int, infoButtonId: Int, textRes: Int) {
         val text = getString(textRes)
         TooltipCompat.setTooltipText(findViewById(titleId), text)
-        findViewById<View>(infoButtonId).setOnClickListener { showDescriptionPopup(it, text) }
+        findViewById<View>(infoButtonId).setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(this).setMessage(text)
+                .setPositiveButton(android.R.string.ok,null).show()
+        }
     }
 
     /** Full-width card under [anchor]; tap outside to dismiss. Does not shift the page layout. */
@@ -896,9 +945,14 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         status.lastFinishedFile?.let { details += getString(R.string.recorder_last_file, it) }
         if (status.droppedChunks > 0) details += getString(R.string.recorder_dropped, status.droppedChunks)
         status.error?.let { details += getString(R.string.recorder_error, it) }
-        // The idle hint lives in a tooltip on the status line; the detail line only shows live info.
-        recorderDetailText.text = details.joinToString("\n")
-        recorderDetailText.visibility = if (details.isEmpty()) View.GONE else View.VISIBLE
+        recorderDetails=details.joinToString("\n")
+        val warnings=buildList {
+            if(status.recording && status.waitingForStream)add(getString(R.string.recorder_waiting))
+            if(status.droppedChunks>0)add(getString(R.string.recorder_dropped,status.droppedChunks))
+            status.error?.let { add(getString(R.string.recorder_error,it)) }
+        }
+        recorderDetailText.text=warnings.joinToString("\n")
+        recorderDetailText.visibility=if(warnings.isEmpty()) View.GONE else View.VISIBLE
         lastRecordingUri = status.lastFinishedUri
         btnOpenLastRecording.isEnabled = lastRecordingUri != null
     }

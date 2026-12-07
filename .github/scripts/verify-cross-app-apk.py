@@ -84,12 +84,21 @@ def main():
     badging=command(tools/"aapt2","dump","badging",apk)
     actual=re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']*)'",badging,re.M)
     require(actual is not None and actual.group(1)==package,"APK package mismatch")
-    require(re.search(r"^sdkVersion:'"+str(minimum)+r"'$",badging,re.M),"APK minSdk mismatch")
-    require(re.search(r"^targetSdkVersion:'35'$",badging,re.M),"APK targetSdk mismatch")
+    compiled=command(tools/"aapt2","dump","xmltree","--file","AndroidManifest.xml",apk)
+    def sdk_value(name):
+        pattern=r"\b"+name+r"(?:\(0x[0-9a-fA-F]+\))?\s*=\s*(?:\(type 0x[0-9a-fA-F]+\)\s*)?(0[xX][0-9a-fA-F]+|[0-9]+)(?=\s|$)"
+        match=re.search(pattern,compiled)
+        if not match:
+            raise RuntimeError("Compiled SDK attribute missing: "+name+"; "+repr(
+                [line for line in compiled.splitlines() if name in line]))
+        raw=match.group(1)
+        return int(raw,16 if raw.lower().startswith("0x") else 10)
+    actual_min,actual_target=sdk_value("minSdkVersion"),sdk_value("targetSdkVersion")
+    require(actual_min==minimum,"APK minSdk mismatch: "+str(actual_min))
+    require(actual_target==35,"APK targetSdk mismatch: "+str(actual_target))
     signer=command(tools/"apksigner","verify","--print-certs",apk)
     certs=re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$",signer,re.M)
     require(certs and all(len(v)==64 for v in certs),"Missing certificate hash")
-    compiled=command(tools/"aapt2","dump","xmltree","--file","AndroidManifest.xml",apk)
     require(package in compiled,"Compiled manifest identity missing")
     reports=sorted((ROOT/project/"app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
     totals=dict(tests=0,failures=0,errors=0,skipped=0)

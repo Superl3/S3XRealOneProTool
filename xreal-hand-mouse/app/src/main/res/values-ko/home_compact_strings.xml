@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_info_dex">DeX 연결 및 조작 안내</string>
+    <string name="home_info_record">녹화 상세 정보</string>
+    <string name="home_info_capture">카메라 연결 안내</string>
+    <string name="home_info_access">접근성 설정 안내</string>
+    <string name="home_dex_waiting">DeX 연결 대기</string>
+    <string name="home_dex_access">접근성 필요</string>
+    <string name="home_dex_overlay">표시 권한 필요</string>
+    <string name="home_dex_ready">리모컨 준비 완료</string>
+    <string name="home_dex_basic">기본 리모컨 준비</string>
+    <string name="home_layout">배치 · DPI</string>
+    <string name="home_hardware">안경 설정</string>
+    <string name="home_last_recording">최근 영상</string>
+    <string name="home_capture">카메라</string>
+    <string name="home_connect_options">연결 메뉴</string>
+    <string name="home_accessibility">접근성 설정</string>
+    <string name="home_guide">조작 안내</string>
+    <string name="home_preview">미리보기</string>
+    <string name="home_more">추가 도구</string>
+    <string name="home_log">로그</string>
+    <string name="home_hide_guide">안내 닫기</string>
+    <string name="home_hide_preview">미리보기 닫기</string>
+    <string name="home_hide_more">도구 닫기</string>
+    <string name="home_hide_log">로그 닫기</string>
+    <string name="home_hide_connect">닫기</string>
+</resources>
