@@ -10,6 +10,7 @@ internal data class AnchorWorkspace(
 ) {
     sealed interface Action {
         data class Place(val taskId: Int, val spec: AnchorPlacement.Spec): Action
+        data class PlacePixels(val taskId:Int,val spec:AnchorPlacement.Pixels):Action
         data object Swap: Action
     }
 
@@ -22,6 +23,11 @@ internal data class AnchorWorkspace(
                 val source=tasks.singleOrNull { it.id==action.taskId } ?: return null
                 val to=runCatching { AnchorPlacement.bounds(work,action.spec) }.getOrNull() ?: return null
                 ManualZonePlan.Plan(listOf(ManualZonePlan.Move(source,to)),"ANCHOR")
+            }
+            is Action.PlacePixels -> {
+                val source=tasks.singleOrNull { it.id==action.taskId } ?: return null
+                val to=runCatching { AnchorPlacement.bounds(work,action.spec) }.getOrNull() ?: return null
+                ManualZonePlan.Plan(listOf(ManualZonePlan.Move(source,to)),"ANCHOR_QUICK")
             }
             Action.Swap -> {
                 // No implicit third task, parking or guessed destination. Exchange exact current bounds.

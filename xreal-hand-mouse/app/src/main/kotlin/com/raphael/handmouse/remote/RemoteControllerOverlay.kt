@@ -361,13 +361,17 @@ class RemoteControllerOverlay(
         onScreenChange = { on ->
             // Screen off: nobody can hold the cursor through the panel, so the air mouse stops.
             if (!on) {
+                closeAnchorMenu()
                 settingsOpen = false
                 removeSettingsWindow()
                 rawWindowAuthorized = false
                 rawWindowDownPoint = null
                 latestRawFrame = null
             }
-            if (root != null) actions.setPanelExpanded(expanded && on && !settingsOpen)
+            if (root != null) {
+                actions.setPanelExpanded(expanded && on && !settingsOpen && !anchorMode)
+                if(on) requestRender()
+            }
             suggestion.onExpanded(expanded && on && root != null, SystemClock.uptimeMillis())
             suggestionChanged()
         },
@@ -504,6 +508,8 @@ class RemoteControllerOverlay(
         removeSettingsWindow()
         actions.cancelZonePicker()
         clearZonePickerUi()
+        closeAnchorMenu()
+        anchorMemory.clear()
         resetPad()
         orientationTracker.stop()
         root?.let { runCatching { wm.removeView(it) } }
@@ -602,7 +608,7 @@ class RemoteControllerOverlay(
      */
     private fun render(open: Boolean) {
         if (!Settings.canDrawOverlays(service)) return
-        if (!open) settingsOpen = false
+        if (!open) { settingsOpen = false; closeAnchorMenu() }
         if (!open && zoneMode) {
             actions.cancelZonePicker()
             clearZonePickerUi()
@@ -684,7 +690,7 @@ class RemoteControllerOverlay(
         // The air mouse turns its axes exactly when the panel visibly turns, never mid-touch.
         actions.onDeviceOrientation(hold)
         if (settingsOpen && root != null) renderSettingsWindow() else removeSettingsWindow()
-        val usable = open && root != null && orientationTracker.screenOn && !settingsOpen
+        val usable = open && root != null && orientationTracker.screenOn && !settingsOpen && !anchorMode
         actions.setPanelExpanded(usable)
         suggestion.onAirMouse(prefs.airMouse, now)
         suggestion.onExpanded(usable, now)
@@ -1073,12 +1079,15 @@ class RemoteControllerOverlay(
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         val railWidth = dp(railDp)
         val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
-        val rail = if (zoneMode) actionRail(zoneButton(), zoneHelpButton())
-            else actionRail(airButton(), backButton(), maximizeWindowButton(), zoneButton())
+        val rail = when {
+            anchorMode -> actionRail(anchorRailClose(),anchorRailPage(false),anchorRailPage(true),anchorRailMore())
+            zoneMode -> actionRail(zoneButton(), zoneHelpButton())
+            else -> actionRail(airButton(), backButton(), maximizeWindowButton(), zoneButton())
+        }
         if (prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             rightMargin = gap
         })
-        addView(if(zoneMode) zonePad() else touchpadWithCorner(),
+        addView(when { anchorMode -> anchorPad(); zoneMode -> zonePad(); else -> touchpadWithCorner() },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         if (!prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             leftMargin = gap
@@ -1511,10 +1520,203 @@ class RemoteControllerOverlay(
             context.getString(R.string.remote_back_description),
             { actions.back() }, recoverFilterTap = true) { actions.home(); true }
 
-    private fun maximizeWindowButton(): View =
-        railButton(R.drawable.ic_remote_window_size, context.getString(R.string.remote_action_window),
-            context.getString(R.string.remote_window_description),
-            { actions.toggleMaximize() }) { toggleZonePicker() }
+    private fun maximizeWindowButton(): View {
+        val direct=anchorController?.anchorMenuAvailable()==true
+        return railButton(R.drawable.ic_remote_window_size,
+            if(direct) anchorText("크기","Size") else context.getString(R.string.remote_action_window),
+            if(direct) anchorText("창 크기 및 비율 빠른 메뉴","Window size and ratio quick menu")
+                else context.getString(R.string.remote_window_description),
+            { if(direct) openAnchorMenu(true) else actions.toggleMaximize() }) { toggleZonePicker() }
+    }
+
+    private val anchorController get()=actions as? RemoteDexController
+    private var anchorMode=false
+    private var anchorSizePage=false
+    private var anchorBusy=false
+    private var anchorToken=0
+    private var anchorWorkspace:AnchorWorkspace?=null
+    private var anchorSelected:Int?=null
+    private var anchorMessage=""
+    private val anchorMemory=AnchorQuickMemory()
+    private fun anchorText(ko:String,en:String)=if(context.resources.configuration.locales[0].language=="ko") ko else en
+
+    private fun closeAnchorMenu() {
+        if(!anchorMode) return
+        anchorToken++
+        anchorMode=false
+        anchorBusy=false
+        anchorWorkspace=null
+        anchorSelected=null
+        anchorController?.setAnchorMenuOpen(false)
+    }
+
+    internal fun invalidateAnchorMenu() {
+        anchorMemory.clear()
+        if(!anchorMode) return
+        closeAnchorMenu()
+        mainHandler.post { requestRender() }
+    }
+
+    private fun openAnchorMenu(sizePage:Boolean):Boolean {
+        val controller=anchorController ?: return actions.openAnchorPlacement()
+        if(anchorMode || zoneMode) return false
+        resetPad()
+        actions.endDrag()
+        settingsOpen=false
+        anchorMode=true; anchorSizePage=sizePage; anchorBusy=true
+        anchorWorkspace=null; anchorSelected=null
+        anchorMessage=anchorText("실제 창 확인 중","Reading real windows")
+        val token=++anchorToken
+        controller.setAnchorMenuOpen(true)
+        val accepted=controller.readAnchorWorkspace { w ->
+            if(!anchorMode || token!=anchorToken) return@readAnchorWorkspace
+            anchorBusy=false; anchorWorkspace=w
+            anchorSelected=w?.preferredTaskId ?: w?.tasks?.firstOrNull()?.id
+            anchorMessage=if(w==null) anchorText("조회 실패 · 다시 열기","Read failed · reopen") else ""
+            requestRender()
+        }
+        if(!accepted) {
+            anchorBusy=false
+            anchorMessage=anchorText("Shizuku / DeX 상태 확인","Check Shizuku / DeX")
+        }
+        requestRender()
+        return accepted
+    }
+
+    private fun anchorRailClose():View=railButton(R.drawable.ic_remote_close,anchorText("닫기","Close"),
+        anchorText("터치패드로 돌아가기","Return to touchpad"),{ closeAnchorMenu(); requestRender() })
+    private fun anchorRailPage(size:Boolean):View=railButton(
+        if(size) R.drawable.ic_remote_window_size else R.drawable.ic_remote_zone,
+        if(size) anchorText("크기","Size") else anchorText("위치","Place"),
+        if(size) anchorText("창 크기 / 비율","Window size / ratio") else anchorText("창 앵커","Window anchor"),
+        { if(!anchorBusy) { anchorSizePage=size; requestRender() } }).apply {
+            if(anchorSizePage==size) background=rounded(Color.rgb(47,95,137),12f)
+            isEnabled=!anchorBusy
+        }
+    private fun anchorRailMore():View=railButton(R.drawable.ic_remote_expand,anchorText("상세","More"),
+        anchorText("프리셋 및 상세 배치","Presets and detailed placement"),{
+            if(!anchorBusy) { closeAnchorMenu(); requestRender(); actions.openAnchorPlacement() }
+        }).apply { isEnabled=!anchorBusy }
+
+    private fun submitAnchor(action:AnchorWorkspace.Action) {
+        val w=anchorWorkspace ?: return
+        val controller=anchorController ?: return
+        if(!anchorMode || anchorBusy || w.plan(action)==null) return
+        anchorBusy=true
+        anchorMessage=anchorText("적용 확인 중","Verifying resize")
+        val token=anchorToken
+        val accepted=controller.applyAnchorPlacement(w,action) { message,actual ->
+            if(!anchorMode || token!=anchorToken) return@applyAnchorPlacement
+            anchorBusy=false
+            anchorWorkspace=actual
+            if(actual!=null && action is AnchorWorkspace.Action.PlacePixels)
+                anchorMemory.remember(actual,action.taskId,action.spec)
+            if(action==AnchorWorkspace.Action.Swap) anchorMemory.clear()
+            anchorMessage=if(actual==null) anchorText("실패 · 다시 조회 필요","Failed · reopen to read") else ""
+            requestRender()
+        }
+        if(!accepted) {
+            anchorBusy=false; anchorWorkspace=null
+            anchorMessage=anchorText("대상 변경 · 다시 열기","Target changed · reopen")
+        }
+        requestRender()
+    }
+
+    private fun anchorPad():View=LinearLayout(context).apply {
+        orientation=LinearLayout.VERTICAL
+        background=rounded(Color.rgb(12,14,17),16f)
+        setPadding(dp(4),dp(4),dp(4),dp(4))
+        val w=anchorWorkspace
+        val id=anchorSelected
+        val edit=if(w!=null && id!=null) anchorMemory.resolve(w,id) else null
+        val task=w?.tasks?.singleOrNull { it.id==id }
+        fun label(t:DexTasks.Task):String {
+            val pkg=t.component.substringBefore('/')
+            return runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg,0)).toString() }
+                .getOrDefault(pkg.substringAfterLast('.'))
+        }
+        addView(TextView(context).apply {
+            text=if(anchorMessage.isNotEmpty()) anchorMessage else if(task!=null)
+                "${label(task)} · ${task.bounds.width}×${task.bounds.height} · ${edit?.aspect?.label ?: "?"}"
+                else anchorText("창 선택","Select window")
+            textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.WHITE)
+            maxLines=2; ellipsize=TextUtils.TruncateAt.END
+        },LinearLayout.LayoutParams(-1,-2))
+        fun key(title:String,description:String=title,active:Boolean=false,enabled:Boolean=true,run:()->Unit):View =
+            textButton(title).apply {
+                textSize=15f; maxLines=2; ellipsize=TextUtils.TruncateAt.END
+                contentDescription=description
+                background=rounded(if(active) Color.rgb(43,116,87) else Color.rgb(48,52,59),8f)
+                isEnabled=enabled && !anchorBusy
+                alpha=if(isEnabled) 1f else .45f
+                releaseAction(this,title,{ if(anchorMode && !anchorBusy && anchorWorkspace===w) {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    run()
+                } })
+            }
+        fun line(vararg keys:View) {
+            val row=LinearLayout(context).apply {
+                orientation=LinearLayout.HORIZONTAL
+                keys.forEachIndexed { index,v ->
+                    addView(v,LinearLayout.LayoutParams(0,-1,1f).apply { if(index>0) leftMargin=dp(3) })
+                }
+            }
+            addView(row,LinearLayout.LayoutParams(-1,0,1f).apply { topMargin=dp(3) })
+        }
+        if(w==null || id==null || task==null) {
+            addView(View(context),LinearLayout.LayoutParams(-1,0,1f))
+            return@apply
+        }
+        if(w.tasks.size<=2) {
+            line(*w.tasks.map { t ->
+                key(label(t),label(t)+" #"+t.id,active=t.id==id) { anchorSelected=t.id; requestRender() }
+            }.toTypedArray())
+        } else {
+            line(key(label(task)+" #"+task.id,active=true) {},
+                key(anchorText("다음 창","Next")) {
+                    anchorSelected=w.tasks[(w.tasks.indexOf(task)+1)%w.tasks.size].id; requestRender()
+                })
+        }
+        if(edit==null) {
+            line(key(anchorText("전체","Full")) {
+                submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorPlacement.Pixels(AnchorPlacement.Anchor.FULL,w.work.width,w.work.height)))
+            })
+            addView(View(context),LinearLayout.LayoutParams(-1,0,3f))
+            return@apply
+        }
+        fun place(next:AnchorPlacement.Pixels)=submitAnchor(AnchorWorkspace.Action.PlacePixels(id,next))
+        if(!anchorSizePage) {
+            val names=listOf("↖","↑","↗","←","●","→","↙","↓","↘")
+            val descriptions=intArrayOf(R.string.anchor_tl,R.string.anchor_t,R.string.anchor_tr,
+                R.string.anchor_l,R.string.anchor_c,R.string.anchor_r,R.string.anchor_bl,R.string.anchor_b,R.string.anchor_br)
+            AnchorPlacement.Anchor.entries.take(9).chunked(3).forEachIndexed { row,anchors ->
+                line(*anchors.mapIndexed { col,a ->
+                    val i=row*3+col
+                    key(names[i],context.getString(descriptions[i]),active=a==edit.anchor) {
+                        place(AnchorQuickEditor.move(w.work,edit,a))
+                    }
+                }.toTypedArray())
+            }
+            line(key(anchorText("전체","Full"),active=edit.anchor==AnchorPlacement.Anchor.FULL) {
+                place(AnchorQuickEditor.move(w.work,edit,AnchorPlacement.Anchor.FULL))
+            },key(anchorText("교환","Swap"),enabled=w.plan(AnchorWorkspace.Action.Swap)!=null) {
+                submitAnchor(AnchorWorkspace.Action.Swap)
+            })
+        } else {
+            line(*AnchorPlacement.Aspect.entries.map { ratio ->
+                key(if(ratio==AnchorPlacement.Aspect.FREE) anchorText("자유","Free") else ratio.label,
+                    active=edit.aspect==ratio) { place(AnchorQuickEditor.aspect(edit,ratio)) }
+            }.toTypedArray())
+            fun sizeLine(axis:AnchorQuickEditor.Axis,minus:String,plus:String,enabled:Boolean=true) {
+                line(key(minus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,-1)) },
+                    key(plus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,1)) })
+            }
+            sizeLine(AnchorQuickEditor.Axis.BOTH,anchorText("축소 −","Smaller −"),anchorText("확대 +","Larger +"))
+            val free=edit.aspect==AnchorPlacement.Aspect.FREE
+            sizeLine(AnchorQuickEditor.Axis.WIDTH,anchorText("너비 −","Width −"),anchorText("너비 +","Width +"),free)
+            sizeLine(AnchorQuickEditor.Axis.HEIGHT,anchorText("높이 −","Height −"),anchorText("높이 +","Height +"),free)
+        }
+    }
 
     private var zoneMode=false
     private var zoneMoving=false
@@ -1564,7 +1766,8 @@ class RemoteControllerOverlay(
         return railButton(R.drawable.ic_remote_zone,
             context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
             context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
-            { if (zoneMode) toggleZonePicker() else actions.openAnchorPlacement() }, hold = arrange).apply {
+            { if (zoneMode) toggleZonePicker() else if(anchorController?.anchorMenuAvailable()==true)
+                openAnchorMenu(false) else actions.openAnchorPlacement() }, hold = arrange).apply {
             if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
             isEnabled=!zoneMoving
         }

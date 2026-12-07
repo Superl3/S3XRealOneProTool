@@ -38,7 +38,7 @@ internal object AnchorPlacementDialog {
                 .getOrDefault(fallback.anchor)
             return AnchorPlacement.Spec(a,prefs.getInt(prefix+"width",fallback.widthPercent).coerceIn(1,100),
                 prefs.getInt(prefix+"height",fallback.heightPercent).coerceIn(1,100),
-                prefs.getBoolean(prefix+"aspect",fallback.wide16x9))
+                AnchorPlacement.Aspect.stored(prefs.getString(prefix+"ratio",null),prefs.getBoolean(prefix+"aspect",fallback.wide16x9)))
         }
         var spec=load()
         val body=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,dp(12),dp(12)) }
@@ -63,7 +63,7 @@ internal object AnchorPlacementDialog {
         val taskButtons=mutableMapOf<Int,Button>()
         val width=TextView(context)
         val height=TextView(context)
-        val aspect=CheckBox(context).apply { setText(R.string.anchor_aspect); minHeight=dp(48) }
+        val aspects=mutableMapOf<AnchorPlacement.Aspect,Button>()
         val applyButton=Button(context).apply { text=tr("선택 창에 적용","Apply to selected window"); minHeight=dp(48) }
         val swapButton=Button(context).apply { text=tr("두 창 위치 교환","Swap two windows"); minHeight=dp(48) }
         val sizeButtons=mutableListOf<Button>()
@@ -86,8 +86,7 @@ internal object AnchorPlacementDialog {
             height.text=context.getString(R.string.anchor_height,spec.heightPercent)
             val adjustable=!busy && spec.anchor!=AnchorPlacement.Anchor.FULL
             sizeButtons.forEach { it.isEnabled=adjustable }
-            aspect.isEnabled=adjustable
-            if(aspect.isChecked!=spec.wide16x9) aspect.isChecked=spec.wide16x9
+            aspects.forEach { (id,b) -> mark(b,id==spec.aspect); b.isEnabled=adjustable }
             applyButton.isEnabled=!busy && task!=null && proposed!=null
             swapButton.isEnabled=!busy && w?.plan(AnchorWorkspace.Action.Swap)!=null
             preview.show(w,selected,proposed?.takeIf { task!=null })
@@ -146,8 +145,12 @@ internal object AnchorPlacementDialog {
         }
         sizeControl(width,true)
         sizeControl(height,false)
-        aspect.setOnCheckedChangeListener { _,checked -> spec=spec.copy(wide16x9=checked); refresh() }
-        body.addView(aspect)
+        val ratioRow=row()
+        AnchorPlacement.Aspect.entries.forEach { ratio ->
+            aspects[ratio]=button(ratioRow,if(ratio==AnchorPlacement.Aspect.FREE) tr("자유","Free") else ratio.label) {
+                spec=spec.copy(aspect=ratio); refresh()
+            }
+        }
         val save=Button(context).apply {
             text=tr("현재 위치·크기 프리셋 저장","Save current placement preset")
             minHeight=dp(48)
@@ -156,7 +159,7 @@ internal object AnchorPlacementDialog {
                 val key=AnchorQuickPolicy.key(profile,slot)
                 prefs.edit().putString("$key.anchor",spec.anchor.name)
                     .putInt("$key.width",spec.widthPercent).putInt("$key.height",spec.heightPercent)
-                    .putBoolean("$key.aspect",spec.wide16x9).apply()
+                    .putString("$key.ratio",spec.aspect.name).putBoolean("$key.aspect",spec.wide16x9).apply()
                 status.text=tr("프리셋 저장됨 (창 변경 없음)","Preset saved; windows unchanged")
             }
         }

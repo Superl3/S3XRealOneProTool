@@ -259,6 +259,19 @@ class RemoteDexController(
     private var dragToken = -1
     private var lastSwipeAt = 0L
     private var panelExpanded = false
+    private var anchorMenuOpen = false
+
+    internal fun setAnchorMenuOpen(open:Boolean) {
+        if(anchorMenuOpen==open) return
+        anchorMenuOpen=open
+        if(open) {
+            if(dragging) endDrag()
+            recenterGeneration++
+            finishPadPress("anchor menu")
+        }
+        updateAirMouse()
+        updateRawTouches()
+    }
 
     override val systemCursorActive: Boolean
         get() = systemMode()
@@ -287,6 +300,7 @@ class RemoteDexController(
         }
         if (selection != fovDisplay) {
             cancelZonePicker()
+            panel.invalidateAnchorMenu()
             if (dragging) endDrag()
             fovSession.clear()
             restoreBounds.clear()
@@ -341,6 +355,7 @@ class RemoteDexController(
      */
     private fun dropShell() {
         cancelZonePicker()
+        panel.invalidateAnchorMenu()
         displayTuner.detached()
         captionMask.stop()
         shell?.destroy()
@@ -394,7 +409,7 @@ class RemoteDexController(
     }
 
     override fun movePointer(dx: Float, dy: Float) {
-        if (zonePicker != null) return
+        if (zonePicker != null || anchorMenuOpen) return
         // The finger takes over: a recenter still correcting would pull the cursor back.
         recenterGeneration++
         moveCursorBy(dx, dy, fromAir = false)
@@ -430,7 +445,7 @@ class RemoteDexController(
 
     /** Recenter the system cursor using measured positions so pointer acceleration is accounted for. */
     override fun recenter() {
-        if (zonePicker != null) return
+        if (zonePicker != null || anchorMenuOpen) return
         val s = selectionProvider()
         if (s == null) {
             logAction("recenter: no display")
@@ -655,7 +670,7 @@ class RemoteDexController(
      * cancelled), because an unsubscribed bridge calls nothing more.
      */
     private fun updateRawTouches() {
-        val wanted = zonePicker == null && panelExpanded && prefs.systemCursor && selectionProvider() != null
+        val wanted = zonePicker == null && !anchorMenuOpen && panelExpanded && prefs.systemCursor && selectionProvider() != null
         val bridge = if (wanted) shellBridge() else null
         if (bridge === rawTouchBridge) return
         rawTouchBridge?.unsubscribeTouches()
@@ -747,7 +762,7 @@ class RemoteDexController(
      * and stops with it.
      */
     private fun updateAirMouse() {
-        val wanted = zonePicker == null && prefs.airMouse && panelExpanded && selectionProvider() != null
+        val wanted = zonePicker == null && !anchorMenuOpen && prefs.airMouse && panelExpanded && selectionProvider() != null
         if (!wanted) {
             airMouse.stop()
             stopHeadMotion()
@@ -815,7 +830,7 @@ class RemoteDexController(
     }
 
     override fun tap() {
-        if (zonePicker != null) return
+        if (zonePicker != null || anchorMenuOpen) return
         // The click lands where the press began: the air motion the press held is dropped, and the
         // air mouse stays still through the lift.
         if (finishPadPress("tap") != null) airMouse.freezeUntil(SystemClock.uptimeMillis() + AIR_RELEASE_FREEZE_MS)
@@ -839,7 +854,7 @@ class RemoteDexController(
     }
 
     override fun beginDrag(): Boolean {
-        if (windowOperationInProgress) {
+        if (anchorMenuOpen || windowOperationInProgress) {
             finishPadPress("window operation in progress")
             return false
         }
@@ -929,6 +944,8 @@ class RemoteDexController(
 
     override fun openAnchorPlacement(): Boolean = launchFovSettings(false, false, true)
 
+    internal fun anchorMenuAvailable():Boolean = bounds()?.let(::isAuraDex)==true
+
     private fun launchFovSettings(showHelp: Boolean, showTuning: Boolean, showAnchors: Boolean): Boolean {
         refreshFovContext()
         return runCatching {
@@ -1002,6 +1019,7 @@ class RemoteDexController(
         if ((fovGeometry != null && fovGeometry != geometry) ||
             (fovHardwareTarget != null && fovHardwareTarget != hardware)) {
             cancelZonePicker()
+            panel.invalidateAnchorMenu()
             // DPI, dock/cutout insets and work area can change without changing pixel dimensions.
             // Old task bounds/caption measurements cannot be restored into those new coordinates.
             if (dragging) endDrag()
@@ -1583,7 +1601,7 @@ class RemoteDexController(
     }
 
     override fun scroll(notches: Int) {
-        if (notches == 0 || selectionProvider() == null) return
+        if (anchorMenuOpen || notches == 0 || selectionProvider() == null) return
         if (useSystemCursor()) {
             val sent = sendMouse(encoder.wheel(notches), MouseSource.PAD)
             logEvery("scroll") { "action scroll notches=$notches system sent=$sent" }
@@ -1595,7 +1613,7 @@ class RemoteDexController(
     }
 
     override fun secondaryClick() {
-        if (selectionProvider() == null || !useSystemCursor()) {
+        if (anchorMenuOpen || selectionProvider() == null || !useSystemCursor()) {
             logAction("secondaryClick ignored (no display or overlay cursor)")
             return
         }

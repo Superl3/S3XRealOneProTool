@@ -1,29 +1,56 @@
 package com.raphael.handmouse.remote
 
-/** One window, independent of how many other windows are visible. No invented minimum size:
- * Android's actual resize readback remains authoritative. The workspace is the real DeX work area. */
+/** Anchors denote the invariant point on the real work area, not tiles or resize limits. */
 internal object AnchorPlacement {
     enum class Anchor(val x: Int, val y: Int) {
         TOP_LEFT(0,0), TOP(1,0), TOP_RIGHT(2,0),
         LEFT(0,1), CENTER(1,1), RIGHT(2,1),
         BOTTOM_LEFT(0,2), BOTTOM(1,2), BOTTOM_RIGHT(2,2), FULL(1,1)
     }
-    data class Spec(val anchor: Anchor, val widthPercent: Int, val heightPercent: Int, val wide16x9: Boolean) {
-        init { require(widthPercent in 1..100 && heightPercent in 1..100) }
-    }
-    fun bounds(work: DexTasks.Bounds, spec: Spec): DexTasks.Bounds {
-        require(work.width > 0 && work.height > 0)
-        if (spec.anchor == Anchor.FULL) return work
-        var w = (work.width.toLong()*spec.widthPercent/100).toInt().coerceAtLeast(1)
-        var h = (work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1)
-        if (spec.wide16x9) {
-            // Largest integral 16:9 rectangle contained in the requested width/height.
-            val units = minOf(w/16,h/9)
-            require(units > 0) { "Requested 16:9 area is too small" }
-            w=16*units; h=9*units
+    enum class Aspect(val w:Int,val h:Int,val label:String) {
+        FREE(0,0,"Free"), LANDSCAPE(16,9,"16:9"), PORTRAIT(9,16,"9:16");
+        companion object {
+            fun stored(name:String?,legacyWide:Boolean):Aspect =
+                entries.singleOrNull { it.name==name } ?: if(legacyWide) LANDSCAPE else FREE
         }
-        val left = work.left + (work.width-w)*spec.anchor.x/2
-        val top = work.top + (work.height-h)*spec.anchor.y/2
+    }
+    data class Spec(val anchor:Anchor,val widthPercent:Int,val heightPercent:Int,val aspect:Aspect) {
+        constructor(anchor:Anchor,widthPercent:Int,heightPercent:Int,wide16x9:Boolean):
+            this(anchor,widthPercent,heightPercent,if(wide16x9) Aspect.LANDSCAPE else Aspect.FREE)
+        init { require(widthPercent in 1..100 && heightPercent in 1..100) }
+        val wide16x9 get()=aspect==Aspect.LANDSCAPE
+    }
+    data class Pixels(val anchor:Anchor,val width:Int,val height:Int,val aspect:Aspect=Aspect.FREE) {
+        init { require(width>0 && height>0) }
+    }
+    fun bounds(work:DexTasks.Bounds,spec:Spec):DexTasks.Bounds = bounds(work,Pixels(spec.anchor,
+        (work.width.toLong()*spec.widthPercent/100).toInt().coerceAtLeast(1),
+        (work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1),spec.aspect))
+
+    fun bounds(work:DexTasks.Bounds,spec:Pixels):DexTasks.Bounds {
+        require(work.width>0 && work.height>0)
+        if(spec.anchor==Anchor.FULL) return work
+        var w=spec.width.coerceAtMost(work.width)
+        var h=spec.height.coerceAtMost(work.height)
+        if(spec.aspect!=Aspect.FREE) {
+            val units=minOf(w/spec.aspect.w,h/spec.aspect.h)
+            require(units>0) { "Requested aspect does not fit" }
+            w=spec.aspect.w*units; h=spec.aspect.h*units
+        }
+        val left=work.left+(work.width-w)*spec.anchor.x/2
+        val top=work.top+(work.height-h)*spec.anchor.y/2
         return DexTasks.Bounds(left,top,left+w,top+h)
+    }
+
+    /** Preserve exact measured dimensions. Nearest anchor is inferred only for unknown windows. */
+    fun fromBounds(work:DexTasks.Bounds,actual:DexTasks.Bounds):Pixels? {
+        if(work.width<=0 || work.height<=0 || actual.width<=0 || actual.height<=0 ||
+            actual.left<work.left || actual.top<work.top || actual.right>work.right || actual.bottom>work.bottom) return null
+        if(actual==work) return Pixels(Anchor.FULL,actual.width,actual.height)
+        fun axis(start:Int,span:Int,at:Int,size:Int):Int =
+            listOf(1,0,2).minBy { k -> kotlin.math.abs(at.toLong()-start-(span-size).toLong()*k/2) }
+        val x=axis(work.left,work.width,actual.left,actual.width)
+        val y=axis(work.top,work.height,actual.top,actual.height)
+        return Pixels(Anchor.entries.first { it!=Anchor.FULL && it.x==x && it.y==y },actual.width,actual.height)
     }
 }
