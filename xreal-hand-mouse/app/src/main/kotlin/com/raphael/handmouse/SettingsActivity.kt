@@ -85,7 +85,7 @@ class SettingsActivity : AppCompatActivity() {
          * assignments, ambient light, head calibration, dataset label) or warn about deleting
          * data (enhance-delete-original) or cost storage (gyro log, ~110 MB/h; also too long for
          * a tooltip, which the system cuts at three lines) stay visible. */
-        private val summaryAlwaysVisibleKeys = buttonKeys + listOf("dim_window_readability_note", "remote_action_guide",
+        private val summaryAlwaysVisibleKeys = buttonKeys + listOf(
             KEY_DIM_START_LUX, KEY_HEAD_COMP, KEY_DATASET_LABEL, KEY_ENHANCE_DELETE_ORIGINAL, KEY_REC_GYRO_LOG,
             "remote_overlay_permission",
         )
@@ -139,6 +139,15 @@ class SettingsActivity : AppCompatActivity() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             preferenceManager.sharedPreferencesName = PREFS_FILE_NAME
             setPreferencesFromResource(R.xml.preferences, rootKey)
+            // These two are documentation-only rows. The title is also an explicit info action.
+            for(key in listOf("dim_window_readability_note","remote_action_guide")) {
+                findPreference<Preference>(key)?.setOnPreferenceClickListener { pref ->
+                    androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                        .setTitle(pref.title).setMessage(pref.summary)
+                        .setPositiveButton(android.R.string.ok,null).show()
+                    true
+                }
+            }
             // Reuse the original display preferences, including live lux readings and dependency
             // rules; the dimming shortcut shows only that category, not a duplicate settings store.
             if (requireActivity().intent.getBooleanExtra(EXTRA_DIM_ONLY, false)) {

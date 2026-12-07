@@ -30,6 +30,7 @@ class AuraHardwareActivity:AppCompatActivity() {
     private var imuClient:XrealImuClient?=null
     private var imuFinish:Runnable?=null
     private lateinit var status:TextView
+    private lateinit var recoveryWarning:TextView
     private lateinit var route:Spinner
     private lateinit var experimental:CheckBox
     private lateinit var keep:Button
@@ -151,8 +152,28 @@ class AuraHardwareActivity:AppCompatActivity() {
                 } else status.text="숫자와 점으로 표시된 실제 OSD 버전만 입력하세요."
             }
         })
-        status=TextView(this).apply { setTextIsSelectable(true) }
-        body.addView(status)
+        recoveryWarning=TextView(this).apply {
+            text="복구 상태 확인 필요 · ⓘ"
+            setTextColor(androidx.core.content.ContextCompat.getColor(context,com.raphael.handmouse.R.color.hm_warning))
+            visibility=android.view.View.GONE
+            setOnClickListener { showHardwareInfo() }
+        }
+        body.addView(recoveryWarning)
+        status=TextView(this).apply {
+            maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
+            setOnClickListener { showHardwareInfo() }
+        }
+        body.addView(LinearLayout(this).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(status,LinearLayout.LayoutParams(0,-2,1f))
+            addView(ImageButton(this@AuraHardwareActivity).apply {
+                setImageResource(com.raphael.handmouse.R.drawable.ic_info)
+                contentDescription="전체 상태 및 복구 정보"
+                setPadding(dp(12),dp(12),dp(12),dp(12))
+                scaleType=ImageView.ScaleType.FIT_CENTER
+                setOnClickListener { showHardwareInfo() }
+            },LinearLayout.LayoutParams(dp(48),dp(48)))
+        })
         body.addView(Button(this).apply {
             text="IMU 5초 측정 (안경을 정지 상태로 유지)"
             setOnClickListener { startImuMeasurement() }
@@ -192,6 +213,7 @@ class AuraHardwareActivity:AppCompatActivity() {
                         if(!busy && pending==null && resumed) {
                             prefs.edit().remove("manualFilm").remove("manualScreen").commit()
                             status.text=manualNote()
+                            refreshButtons()
                         }
                     }.show()
             }
@@ -248,11 +270,23 @@ class AuraHardwareActivity:AppCompatActivity() {
         prefs.getString("manualScreen",null)?.let { add("화면 크기 변경 여부 미확인. OSD에서 상태를 확인하세요. "+it) }
         if(isEmpty()) add("읽기 전용으로 시작합니다. 실제 기기 검증 전 기능은 실험용입니다.")
     }.joinToString("\n")
+    private fun showHardwareInfo() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Aura · 상태 / 복구")
+            .setMessage(listOf(status.text.toString(),manualNote()).filter { it.isNotBlank() }.distinct().joinToString("\n\n"))
+            .setPositiveButton(android.R.string.ok,null).show()
+    }
+    private fun hasRecoveryWarning()=listOf("manual2d","manualAnchor","manualFollow").any {
+        prefs.getBoolean(it,false)
+    } || prefs.contains("manualFilm") || prefs.contains("manualScreen")
+
     private fun releaseDisplay() {
         if(ownsDisplay) { ownsDisplay=false; AuraHardwareGate.displayBusy.set(false) }
     }
     private fun refreshButtons() {
         if(!::keep.isInitialized) return
+        if(::recoveryWarning.isInitialized) recoveryWarning.visibility=
+            if(hasRecoveryWarning()) android.view.View.VISIBLE else android.view.View.GONE
         buttons.forEach { b -> b.isEnabled=resumed && !busy && imuClient==null && pending==null &&
             ((b.tag as? Action)?.reading==true || experimental.isChecked) }
         route.isEnabled=!busy && imuClient==null && pending==null

@@ -139,6 +139,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
     private lateinit var btnEnhance: Button
     private var lastRecordingUri: Uri? = null
     private var recorderDetails = ""
+    private var recorderSummary = ""
     private var dexDetails = ""
 
     // Só para o HUD de debug (cor do esqueleto) — a lógica de cursor/clique real (Tarefa 4/5)
@@ -278,7 +279,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         // the system cuts a tooltip at three lines, so the popup is the complete version).
         findViewById<View>(R.id.btnInfoRecorder).setOnClickListener {
             showHomeInfo(R.string.home_info_record, listOf(getString(R.string.recorder_hint),
-                recorderStatusText.text.toString(), recorderDetails))
+                recorderSummary.ifBlank { recorderStatusText.text.toString() }, recorderDetails))
         }
         findViewById<View>(R.id.btnInfoSetup).setOnClickListener {
             showHomeInfo(R.string.home_info_capture, listOf(getString(R.string.setup_onetime_note),
@@ -506,6 +507,11 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
         tintDot(findViewById<View>(R.id.nativeDexDot),if(display!=null && accessibility && overlay)
             R.color.hm_accent else R.color.hm_text_secondary)
         btnNativeRemote.setText(when {
+            !accessibility -> R.string.native_dex_enable_accessibility
+            !overlay -> R.string.native_dex_allow_overlay
+            else -> R.string.home_remote_open
+        })
+        btnNativeRemote.contentDescription=getString(when {
             !accessibility -> R.string.native_dex_enable_accessibility
             !overlay -> R.string.native_dex_allow_overlay
             else -> R.string.native_dex_open_remote
@@ -927,16 +933,19 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             val elapsed = (android.os.SystemClock.elapsedRealtime() - status.sessionStartElapsedMs) / 1000
             val time = "%d:%02d:%02d".format(elapsed / 3600, (elapsed / 60) % 60, elapsed % 60)
             val codec = status.codecLabel + if (status.audioActive) " + " + getString(R.string.recorder_audio_on) else ""
-            recorderStatusText.text = getString(
+            recorderSummary = getString(
                 R.string.recorder_status_fmt,
                 time,
                 android.text.format.Formatter.formatShortFileSize(this, status.sessionBytes),
                 status.segmentIndex,
                 codec,
             )
+            recorderStatusText.text=getString(if(status.audioActive) R.string.home_record_active_audio
+                else R.string.home_record_active,time)
             tintText(recorderStatusText, R.color.hm_error)
         } else {
-            recorderStatusText.text = getString(R.string.recorder_idle)
+            recorderSummary=getString(R.string.recorder_idle)
+            recorderStatusText.text = recorderSummary
             tintText(recorderStatusText, R.color.hm_text_primary)
         }
         val details = ArrayList<String>()
@@ -952,6 +961,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             status.error?.let { add(getString(R.string.recorder_error,it)) }
         }
         recorderDetailText.text=warnings.joinToString("\n")
+        tintText(recorderDetailText,R.color.hm_warning)
         recorderDetailText.visibility=if(warnings.isEmpty()) View.GONE else View.VISIBLE
         lastRecordingUri = status.lastFinishedUri
         btnOpenLastRecording.isEnabled = lastRecordingUri != null

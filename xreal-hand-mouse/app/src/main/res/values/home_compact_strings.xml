@@ -10,7 +10,7 @@
     <string name="home_dex_ready">Remote ready</string>
     <string name="home_dex_basic">Remote ready · basic</string>
     <string name="home_layout">Layout / DPI</string>
-    <string name="home_hardware">Glasses</string>
+    <string name="home_hardware">Aura settings</string>
     <string name="home_last_recording">Last video</string>
     <string name="home_capture">Camera</string>
     <string name="home_connect_options">Connect</string>
@@ -24,4 +24,7 @@
     <string name="home_hide_more">Close tools</string>
     <string name="home_hide_log">Close logs</string>
     <string name="home_hide_connect">Close</string>
+    <string name="home_remote_open">Open touchpad</string>
+    <string name="home_record_active">REC · %1$s</string>
+    <string name="home_record_active_audio">REC · %1$s · MIC</string>
 </resources>

@@ -113,7 +113,10 @@ public final class MainActivity extends Activity {
         main=button("",this::primary,true);
         section=card(Color.WHITE);
         LinearLayout stages=new LinearLayout(this);stages.setGravity(Gravity.CENTER_VERTICAL);section.addView(stages);
-        stageOne=stageTile(stages);stageTwo=stageTile(stages);stageThree=stageTile(stages);
+        boolean phone="phone".equals(role);
+        stageOne=stageTile(stages,phone?R.drawable.bridge_cellular:R.drawable.bridge_pair);
+        stageTwo=stageTile(stages,R.drawable.bridge_wifi);
+        stageThree=stageTile(stages,R.drawable.bridge_tunnel);
         credentialsCard=card(Color.WHITE);section=credentialsCard;
         if("phone".equals(role)){
             button("Wi-Fi 정보 · ⓘ",this::showWifiInfo,false);
@@ -150,9 +153,11 @@ public final class MainActivity extends Activity {
         section.addView(hero,new LinearLayout.LayoutParams(-1,dp(104)));
         button(label,()->chooseRole(selected),true);
     }
-    private TextView stageTile(LinearLayout row){
+    private TextView stageTile(LinearLayout row,int icon){
         TextView t=new TextView(this);t.setGravity(Gravity.CENTER);t.setTextSize(12);
-        t.setMinHeight(dp(64));t.setPadding(dp(3),dp(8),dp(3),dp(8));
+        t.setCompoundDrawablesWithIntrinsicBounds(0,icon,0,0);
+        t.setCompoundDrawablePadding(dp(4));
+        t.setMinHeight(dp(76));t.setPadding(dp(3),dp(8),dp(3),dp(8));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f);lp.setMargins(dp(2),0,dp(2),0);
         row.addView(t,lp);t.setOnClickListener(v->overview());t.setFocusable(true);return t;
     }
@@ -186,10 +191,18 @@ public final class MainActivity extends Activity {
         else{reversePair=false;bluetoothPermission(offer);}
     }
     private void setStage(TextView view,String label,String value,int color){
-        String compactLabel=label.replaceFirst("^0[123]  ","");
-        view.setText(compactLabel+"\n"+(color==TEAL?"✓":"·"));
-        view.setContentDescription(compactLabel+" · "+value);
-        view.setTextColor(color);view.setBackground(background(color==TEAL?0xffe3f5ef:0xfff1f5f9,10,0));
+        String fullLabel=label.replaceFirst("^0[123]  ","");
+        String compactLabel=fullLabel.equals("모바일 데이터")?"데이터":fullLabel.equals("무선 네트워크")?"Wi-Fi":
+            fullLabel.equals("인터넷 전달")?"릴레이":fullLabel;
+        boolean attention=color!=TEAL&&(value.contains("실패")||value.contains("끊김")||
+            value.contains("응답 없음")||value.contains("필요")||value.contains("먼저")||value.contains("중단"));
+        boolean running="phone".equals(role)?BridgeService.running:connecting||lastVpnRunning||btBusy;
+        String phase=color==TEAL?"✓ 준비":attention?"! 확인":running&&!"대기".equals(value)?"… 진행":"· 대기";
+        int tone=attention?ERROR:color;
+        view.setText(compactLabel+"\n"+phase);
+        view.setContentDescription(fullLabel+" · "+value);
+        view.setTextColor(tone);view.setCompoundDrawableTintList(ColorStateList.valueOf(tone));
+        view.setBackground(background(attention?0xfffce9e6:color==TEAL?0xffe3f5ef:0xfff1f5f9,10,0));
     }
     private void help(){
         boolean phone="phone".equals(role);

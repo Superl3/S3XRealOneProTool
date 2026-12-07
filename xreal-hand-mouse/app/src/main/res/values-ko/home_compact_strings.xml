@@ -10,7 +10,7 @@
     <string name="home_dex_ready">리모컨 준비 완료</string>
     <string name="home_dex_basic">기본 리모컨 준비</string>
     <string name="home_layout">배치 · DPI</string>
-    <string name="home_hardware">안경 설정</string>
+    <string name="home_hardware">Aura 설정</string>
     <string name="home_last_recording">최근 영상</string>
     <string name="home_capture">카메라</string>
     <string name="home_connect_options">연결 메뉴</string>
@@ -24,4 +24,7 @@
     <string name="home_hide_more">도구 닫기</string>
     <string name="home_hide_log">로그 닫기</string>
     <string name="home_hide_connect">닫기</string>
+    <string name="home_remote_open">터치패드 열기</string>
+    <string name="home_record_active">녹화 중 · %1$s</string>
+    <string name="home_record_active_audio">녹화 중 · %1$s · 마이크</string>
 </resources>

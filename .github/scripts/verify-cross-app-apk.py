@@ -67,6 +67,35 @@ def source_boundary():
     return {"eye_package":EYE,"bridge_package":BRIDGE,"shared_uid":False,"provider_collision":False,
             "bridge_status_permission":"signature","vpn_process":":vpn","scope":"source manifests"}
 
+def compact_ui_contract():
+    # Static checks only: preserve action IDs, explicit hidden disclosures and accessible info.
+    layout=ET.parse(ROOT/"xreal-hand-mouse/app/src/main/res/layout/activity_main.xml").getroot()
+    views={}
+    for node in layout.iter():
+        name=node.get(A+"id","")
+        if name.startswith("@+id/"):
+            key=name.split("/")[-1]
+            require(key not in views,"Duplicate home view ID: "+key)
+            views[key]=node
+    required={"btnNativeRemote","btnNativeFov","btnOpenHardware","btnRecord","btnOpenLastRecording",
+              "btnEnhanceRecordings","btnStartCapture","btnStopCapture","btnGrantPermissions",
+              "btnOpenAccessibilitySettings","btnToggleUsage","btnTogglePreview","btnToggleSetup",
+              "btnToggleLog","btnMoreTools","voiceLangGroup","voiceLangKo","voiceLangEn",
+              "previewImage","handOverlay","logText","btnBatteryAppSettings",
+              "btnBatteryBackgroundUsage","btnBatteryDeviceSettings"}
+    require(required.issubset(views),"Missing compact home action: "+str(required-views.keys()))
+    for key in ("usageCard","previewCard","moreTools","logCard","accessibilitySteps","dexDisplayStatusText"):
+        require(views[key].get(A+"visibility")=="gone","Default disclosure not collapsed: "+key)
+    for key in ("btnInfoDex","btnInfoRecorder","btnInfoSetup","btnInfoAccess","btnInfoBattery"):
+        require(views[key].tag=="ImageButton" and bool(views[key].get(A+"contentDescription")),
+                "Info action not accessible: "+key)
+    bridge=(ROOT/"puck-wireless-bridge/app/src/main/java/io/github/superl3/puckbridge/MainActivity.java").read_text()
+    render=bridge.split("private void render(){",1)[1].split("private ImageButton iconButton",1)[0]
+    require("showWifiInfo" in render and "this::overview" in render and "BridgeService.config" not in render,
+            "Bridge explicit credential/info disclosure changed")
+    return {"home_view_ids":len(views),"required_actions":len(required),"info_actions":5,
+            "default_disclosures":"collapsed","scope":"static UI contract; no rendered/device proof"}
+
 def command(*args):
     return subprocess.check_output([str(a) for a in args],text=True,stderr=subprocess.STDOUT)
 
@@ -77,6 +106,7 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
     boundary=source_boundary()
+    ui=compact_ui_contract()
     project,package,minimum=APPS[args.app]
     tools=Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
     apk=args.apk.resolve()
@@ -111,7 +141,7 @@ def main():
     evidence={"revision":command("git","-C",ROOT,"rev-parse","HEAD").strip(),
               "app":args.app,"application_id":package,"version_code":actual.group(2),"version_name":actual.group(3),
               "min_sdk":minimum,"target_sdk":35,"apk_sha256":hashlib.sha256(apk.read_bytes()).hexdigest(),
-              "certificate_sha256":certs,"tests":totals,"source_boundary":boundary,
+              "certificate_sha256":certs,"tests":totals,"source_boundary":boundary,"compact_ui":ui,
               "installed_signature_compatibility":"NOT_TESTED","physical_coexistence":"NOT_TESTED"}
     args.output.mkdir(parents=True,exist_ok=True)
     (args.output/"cross-app-boundary.json").write_text(json.dumps(evidence,indent=2)+"\n")
