@@ -71,10 +71,14 @@ jobs:
                   assert f'lib/{abi}/libhev-socks5-tunnel.so' in names, abi
               assert 'assets/native-licenses/hev-commit.txt' in names
           PY
+      - name: Verify Bridge APK identity and cross-app boundary
+        run: python3 ../.github/scripts/verify-cross-app-apk.py --app bridge --apk app/build/outputs/apk/debug/app-debug.apk --output ci-evidence
       - uses: actions/upload-artifact@v4
         with:
           name: Puck-Wireless-Bridge-debug
-          path: puck-wireless-bridge/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            puck-wireless-bridge/app/build/outputs/apk/debug/app-debug.apk
+            puck-wireless-bridge/ci-evidence/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

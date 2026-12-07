@@ -20,6 +20,10 @@ internal object AuraLinkPolicy {
         return Address(kind, local, "169.254."+parts[2]+".1")
     }
 
+    /** Never treat VPN with underlying USB/Ethernet transport as a direct glasses route. */
+    fun eligibleTransport(ethernet:Boolean,usb:Boolean,vpn:Boolean):Boolean =
+        !vpn && (ethernet || usb)
+
     // Preserve the established IMU route. ECM is diagnostic only until actual IMU reports prove it.
     fun permitted(service: Service, kind: Kind): Boolean =
         service != Service.IMU || kind == Kind.NCM

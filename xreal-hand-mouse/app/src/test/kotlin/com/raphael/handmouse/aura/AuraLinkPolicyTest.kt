@@ -11,6 +11,19 @@ class AuraLinkPolicyTest {
             assertNull(AuraLinkPolicy.address(it))
         }
     }
+    @Test fun bridgeNetworksCannotBeDirectAuraRoutes() {
+        assertTrue(AuraLinkPolicy.eligibleTransport(true,false,false))
+        assertTrue(AuraLinkPolicy.eligibleTransport(false,true,false))
+        assertFalse(AuraLinkPolicy.eligibleTransport(false,false,false))
+        assertFalse(AuraLinkPolicy.eligibleTransport(false,false,true))
+        assertFalse(AuraLinkPolicy.eligibleTransport(true,false,true))
+        assertFalse(AuraLinkPolicy.eligibleTransport(false,true,true))
+        listOf("192.168.49.1","192.168.49.20","198.18.0.1","100.64.0.1","fc00::1").forEach {
+            assertNull(AuraLinkPolicy.address(it))
+        }
+        assertEquals("169.254.2.1",AuraLinkPolicy.address("169.254.2.10")?.peer)
+        assertEquals("169.254.1.1",AuraLinkPolicy.address("169.254.1.10")?.peer)
+    }
     @Test fun imuMustNotFallBackToEcm() {
         assertTrue(AuraLinkPolicy.permitted(AuraLinkPolicy.Service.IMU, AuraLinkPolicy.Kind.NCM))
         assertFalse(AuraLinkPolicy.permitted(AuraLinkPolicy.Service.IMU, AuraLinkPolicy.Kind.ECM))

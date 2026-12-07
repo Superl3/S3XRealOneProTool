@@ -63,6 +63,9 @@ jobs:
       - name: Assemble debug APK
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         run: bash ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Verify Eye Tools APK identity and cross-app boundary
+        if: ${{ success() }}
+        run: python3 ../.github/scripts/verify-cross-app-apk.py --app eye --apk app/build/outputs/apk/debug/app-debug.apk --output ci-evidence
       - name: Record revision and APK checksum
         id: revision
         if: ${{ !cancelled() }}

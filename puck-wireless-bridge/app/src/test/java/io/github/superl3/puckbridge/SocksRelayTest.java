@@ -10,6 +10,14 @@ public class SocksRelayTest {
         for (String ip : new String[]{"1.1.1.1","8.8.8.8","2606:4700:4700::1111","64:ff9b::808:808"})
             assertTrue(ip,SocksRelay.publicDestination(InetAddress.getByName(ip)));
     }
+    @Test public void auraPrivatePeersStayOutsideInternetRelay() throws Exception {
+        for(String ip:new String[]{"169.254.1.1","169.254.2.1","169.254.2.10",
+                "::ffff:169.254.1.1","::ffff:169.254.2.1",
+                "64:ff9b::a9fe:101","64:ff9b::a9fe:201","198.18.0.1","fc00::1",
+                "192.168.49.1"}){
+            assertFalse(ip,SocksRelay.publicDestination(InetAddress.getByName(ip)));
+        }
+    }
     @Test public void authenticationAndTcp() throws Exception {
         InetAddress local=InetAddress.getLoopbackAddress();
         try (ServerSocket echo=new ServerSocket(0,1,local);

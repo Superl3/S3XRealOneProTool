@@ -11,9 +11,11 @@ final class WifiIdentity {
         return actual!=null && (expected.equals(actual)||("\""+expected+"\"").equals(actual));
     }
     static boolean redacted(String ssid){return ssid==null||ssid.isEmpty()||"<unknown ssid>".equalsIgnoreCase(ssid);}
+    static boolean eligibleTransport(boolean wifi,boolean vpn){return wifi&&!vpn;}
     @SuppressWarnings("deprecation")
     static boolean matches(Context ctx,Network network,NetworkCapabilities caps,String ssid){
-        if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return false;
+        if(caps==null||!eligibleTransport(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)))return false;
         if(caps.getTransportInfo() instanceof WifiInfo){
             String reported=((WifiInfo)caps.getTransportInfo()).getSSID();
             if(!redacted(reported))return sameSsid(ssid,reported);

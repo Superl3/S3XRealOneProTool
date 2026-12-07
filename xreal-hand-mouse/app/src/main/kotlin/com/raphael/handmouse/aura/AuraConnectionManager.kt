@@ -111,9 +111,10 @@ internal class AuraConnectionManager private constructor(context: Context) {
         val routes = if (identity == null) emptyList() else runCatching {
             cm.allNetworks.flatMap { n ->
                 val caps = cm.getNetworkCapabilities(n) ?: return@flatMap emptyList()
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-                    !(caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                      caps.hasTransport(NetworkCapabilities.TRANSPORT_USB))) return@flatMap emptyList()
+                if (!AuraLinkPolicy.eligibleTransport(
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_USB),
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))) return@flatMap emptyList()
                 val lp = cm.getLinkProperties(n) ?: return@flatMap emptyList()
                 val iface = lp.interfaceName ?: return@flatMap emptyList()
                 lp.linkAddresses.mapNotNull { link ->
