@@ -1162,7 +1162,10 @@ class RemoteDexController(
         val density = fovDensity(s) ?: return false
         if (windowOperationInProgress || !isAuraDex(s)) return false
         val bridge = shellBridge()
-        if (!bridge.permissionGranted) return false
+        if (!bridge.permissionGranted) {
+            bridge.requestPermission() // only on explicit user open/retry; no background prompt
+            return false
+        }
         val epoch = windowMutationEpoch
         val top = windows.topAppRef(s)
         var finished = false
@@ -1590,6 +1593,7 @@ class RemoteDexController(
     override fun closeActive() = mutateWindow(close = true, restoreOnly = false)
 
     override fun swipeActive(up: Boolean) {
+        if (anchorMenuOpen || zonePicker!=null) return
         if (useSystemCursor()) {
             if (selectionProvider() == null) return
             // Like a desktop scroll button: ↑ shows content nearer the top (wheel away from the user).
@@ -1610,7 +1614,7 @@ class RemoteDexController(
     }
 
     override fun scroll(notches: Int) {
-        if (anchorMenuOpen || notches == 0 || selectionProvider() == null) return
+        if (anchorMenuOpen || zonePicker!=null || notches == 0 || selectionProvider() == null) return
         if (useSystemCursor()) {
             val sent = sendMouse(encoder.wheel(notches), MouseSource.PAD)
             logEvery("scroll") { "action scroll notches=$notches system sent=$sent" }
@@ -1622,7 +1626,7 @@ class RemoteDexController(
     }
 
     override fun secondaryClick() {
-        if (anchorMenuOpen || selectionProvider() == null || !useSystemCursor()) {
+        if (anchorMenuOpen || zonePicker!=null || selectionProvider() == null || !useSystemCursor()) {
             logAction("secondaryClick ignored (no display or overlay cursor)")
             return
         }

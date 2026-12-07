@@ -135,7 +135,7 @@
                     android:layout_marginTop="6dp"
                     android:textColor="@color/hm_text_secondary"
                     android:textSize="13sp"
-                    android:text="@string/native_dex_optional_camera" />
+                    android:text="@string/native_dex_reopen_hint" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnNativeRemote"
                     style="@style/Hm.Button.Filled"
@@ -151,6 +151,13 @@
                     android:layout_height="wrap_content"
                     android:minHeight="48dp"
                     android:text="@string/native_dex_open_fov" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/hm_text_secondary"
+                    android:textSize="12sp"
+                    android:text="@string/native_dex_optional_camera" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

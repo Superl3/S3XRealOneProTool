@@ -5,7 +5,7 @@
     <string name="remote_action_window">Window</string>
     <string name="remote_action_close">Close</string>
     <string name="remote_action_fov">FOV / DPI</string>
-    <string name="remote_action_zones">Zone layout</string>
+    <string name="remote_action_zones">Fixed Zone settings</string>
     <string name="remote_action_display_settings">Resolution / DPI</string>
     <string name="remote_quick_touchpad_speed">Touchpad speed</string>
     <string name="remote_quick_air_sensitivity">Air sensitivity</string>
@@ -14,19 +14,19 @@
     <string name="remote_rotate_description">Rotate the touchpad</string>
     <string name="remote_air_on_description">Air mouse on. Tap to turn off; hold then release to recenter the cursor.</string>
     <string name="remote_air_off_description">Air mouse off. Tap to turn on; hold then release to recenter the cursor.</string>
-    <string name="remote_back_description">Tap: DeX Back. Hold then release: DeX Home.</string>
-    <string name="remote_window_description">Tap: full window / restore. Hold then release: choose a Zone.</string>
+    <string name="remote_back_description">DeX Back</string>
+    <string name="remote_window_description">Maximize / restore current window</string>
     <string name="remote_close_description">Hold then release: close the window under the cursor. Tap: instructions.</string>
     <string name="remote_close_hint">Hold Close until the vibration, then release. Slide away to cancel.</string>
     <string name="remote_fov_description">Open FOV layout, resolution and DPI settings on the phone.</string>
-    <string name="remote_settings_open">Open settings: speed, sensitivity, head compensation, FOV / DPI and Close.</string>
+    <string name="remote_settings_open">Remote settings: input, cursor, advanced layout</string>
     <string name="remote_settings_close">Close settings</string>
     <string name="remote_action_failed">Could not run %1$s. Check the connection and try again.</string>
-    <string name="remote_rail_hold_hint">Hold + release: Back = Home · Window = Zone</string>
+    <string name="remote_rail_hold_hint">Back · Home · Window: tap the buttons</string>
     <string name="remote_air_hold_hint">Hold Air + release = recenter</string>
-    <string name="remote_pad_menu_hint">Hold Zone to arrange open windows</string>
+    <string name="remote_pad_menu_hint">Window: position, size, presets</string>
     <string name="fov_title">DeX FOV Zones</string>
-    <string name="fov_remote_guide">Air: tap on/off · hold + release to recenter\nBack: tap Back · hold + release for Home\nWindow: tap full/restore · hold to choose Zone\nZone: select a position for the top app\nDeX: open Zone layout and Resolution / DPI\nCorner arrows: resize the phone touchpad</string>
+    <string name="fov_remote_guide">Air: tap on/off · hold and release to center cursor\nBack / Home: separate buttons\nWindow: position, size, ratio, presets (Aura)\nSettings → Advanced: move to Zone, arrange Zones, fixed Zone settings\nCorner arrows: resize the phone touchpad</string>
     <string name="fov_layout_guide">Save a fixed Zone layout around a clear center. Pick individual windows from the phone remote. The layout does not change with the number of open apps. Minimum window sizes may reduce the available slots.</string>
     <string name="fov_mode_label">Clear center layout</string>
     <string name="fov_number_range">Enter %1$d–%2$d</string>

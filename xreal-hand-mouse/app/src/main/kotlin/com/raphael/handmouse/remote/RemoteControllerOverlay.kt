@@ -32,7 +32,6 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.raphael.handmouse.SettingsActivity
@@ -106,12 +105,6 @@ class RemoteControllerOverlay(
      */
     private var settingsOpen = false
     private var settingsWindow: FrameLayout? = null
-    private var speedControl: SpeedControl? = null
-
-    private enum class SpeedControl(val labelRes: Int) {
-        TOUCHPAD(R.string.remote_quick_touchpad_speed),
-        AIR_MOUSE(R.string.remote_quick_air_sensitivity),
-    }
 
     // A vertical scroll must not activate the setting under the finger on ACTION_DOWN.
     private var buildingSettingsControls = false
@@ -154,17 +147,9 @@ class RemoteControllerOverlay(
                     render(expanded && !appInFront)
                 }
             } else {
-                if (root != null) {
-                    removeSettingsWindow()
-                    resetPad()
-                    root?.let { runCatching { wm.removeView(it) } }
-                    root = null
-                    headStatusLine = null
-                    rotateChip = null
-                    orientationTracker.stop()
-                    actions.setPanelExpanded(false)
-                    suggestion.onExpanded(false, SystemClock.uptimeMillis())
-                    suggestionChanged()
+                if (root != null || anchorMode || zoneMode || settingsOpen) {
+                    reopenAfterApp = false
+                    removePanel()
                 }
                 if (!overlayPermissionNotified) {
                     overlayPermissionNotified = true
@@ -477,19 +462,22 @@ class RemoteControllerOverlay(
         overlayPermissionWatch.run()
     }
 
-    /** Open after the app screen steps aside, without covering setup or permission controls. */
+    /** Explicit user recovery from the main app, including a removed/failed overlay window.
+     * Unlike automatic foreground handling, this opens immediately on the phone. */
     internal fun requestOpen(): Boolean {
-        if (!displayActive || currentDisplayId == null || !Settings.canDrawOverlays(service)) return false
+        if (!displayActive || currentDisplayId == null || !Settings.canDrawOverlays(service) ||
+            touchRouter.touched) return false
         updateAppInFront()
-        if (appInFront) {
-            reopenAfterApp = true
-            expanded = false
-        } else expanded = true
-        if (root == null) {
-            orientationTracker.start()
-            render(expanded && !appInFront)
-        } else requestRender()
-        return root != null
+        reopenAfterApp = false
+        settingsOpen = false
+        removeSettingsWindow()
+        closeAnchorMenu()
+        actions.cancelZonePicker()
+        clearZonePickerUi()
+        expanded = true
+        if (root == null) orientationTracker.start()
+        render(true)
+        return root != null && expanded
     }
 
     /** The DeX display went away: remove the panel. */
@@ -1048,7 +1036,9 @@ class RemoteControllerOverlay(
         val heights = RemotePanelLayout.portrait(
             (usableHeight / context.resources.displayMetrics.density).toInt(), false,
         )
-        val padHeight = if (padMaximized) 0 else dp(heights.pad)
+        val padHeight = if (padMaximized) 0 else dp(
+            if(anchorMode) RemotePanelLayout.editorHeightDp((usableHeight/context.resources.displayMetrics.density).toInt())
+            else heights.pad)
         val usableDp = (room / context.resources.displayMetrics.density).toInt()
         val railDp = RemotePanelLayout.railWidthDp(minOf(PORTRAIT_WIDTH_DP, usableDp))
         panel.addView(padWithSideActions(railDp), LinearLayout.LayoutParams(width, padHeight, if (padMaximized) 1f else 0f))
@@ -1063,8 +1053,10 @@ class RemoteControllerOverlay(
         )
         val usableHeight = minOf(metrics.bounds.width() - insets.left - insets.right,
             metrics.bounds.height() - insets.top - insets.bottom)
+        val availableDp=(usableHeight/context.resources.displayMetrics.density).toInt()
         val height = if (padMaximized) LinearLayout.LayoutParams.MATCH_PARENT else dp(
-            RemotePanelLayout.landscapeHeightDp((usableHeight / context.resources.displayMetrics.density).toInt()),
+            if(anchorMode) RemotePanelLayout.editorHeightDp(availableDp)
+            else RemotePanelLayout.landscapeHeightDp(availableDp),
         )
         val widths = landscapeWidthsDp()
         val width = if (padMaximized) 0 else dp(widths.pad + widths.rail + RemotePanelLayout.RAIL_GAP_DP)
@@ -1080,9 +1072,10 @@ class RemoteControllerOverlay(
         val railWidth = dp(railDp)
         val gap = dp(RemotePanelLayout.RAIL_GAP_DP)
         val rail = when {
-            anchorMode -> actionRail(anchorRailClose(),anchorRailPage(false),anchorRailPage(true),anchorRailMore())
-            zoneMode -> actionRail(zoneButton(), zoneHelpButton())
-            else -> actionRail(airButton(), backButton(), maximizeWindowButton(), zoneButton())
+            anchorMode -> actionRail(anchorRailClose(),anchorRailPage(WindowEditorPage.PLACE),
+                anchorRailPage(WindowEditorPage.SIZE),anchorRailPage(WindowEditorPage.PRESETS))
+            zoneMode -> actionRail(zoneCancelButton(), zoneHelpButton())
+            else -> actionRail(airButton(), backButton(), homeButton(), windowButton())
         }
         if (prefs.oneHandLeft) addView(rail, LinearLayout.LayoutParams(railWidth, LinearLayout.LayoutParams.MATCH_PARENT).apply {
             rightMargin = gap
@@ -1097,7 +1090,7 @@ class RemoteControllerOverlay(
     private fun actionRail(vararg buttons: View): View = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_VERTICAL
-        // Three frequent controls; remaining actions are in the existing settings sheet.
+        // Four frequent one-tap controls; layout and display settings remain secondary.
         val stack = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             buttons.forEachIndexed { i, button ->
@@ -1283,7 +1276,6 @@ class RemoteControllerOverlay(
         }
 
     private fun removeSettingsWindow() {
-        speedControl = null
         val window = settingsWindow ?: return
         settingsWindow = null
         runCatching { wm.removeView(window) }
@@ -1342,10 +1334,12 @@ class RemoteControllerOverlay(
                 setColor(CLOSE_RED)
             }
             // Through the deferral: this finger, or a second one holding a drag, keeps the window until it lifts.
-            actOnPress(b, "✕ (collapse)") {
+            releaseAction(b, "✕ (collapse)", tap = {
+                // A manual collapse overrides a previously remembered auto-reopen.
+                reopenAfterApp = false
                 expanded = false
                 requestRender()
-            }
+            })
         }
 
     /** A small round button floating over the touchpad: translucent, accent-filled when [active]. */
@@ -1518,21 +1512,25 @@ class RemoteControllerOverlay(
     private fun backButton(): View =
         railButton(R.drawable.ic_remote_back, context.getString(R.string.remote_action_back),
             context.getString(R.string.remote_back_description),
-            { actions.back() }, recoverFilterTap = true) { actions.home(); true }
+            { actions.back() }, recoverFilterTap = true)
 
-    private fun maximizeWindowButton(): View {
+    private fun homeButton():View =
+        railButton(R.drawable.ic_remote_home,anchorText("홈","Home"),
+            anchorText("DeX 홈","DeX Home"),{ actions.home() },recoverFilterTap=true)
+
+    private fun windowButton(): View {
         val direct=anchorController?.anchorMenuAvailable()==true
         return railButton(R.drawable.ic_remote_window_size,
-            if(direct) anchorText("크기","Size") else context.getString(R.string.remote_action_window),
-            if(direct) anchorText("창 크기 및 비율 빠른 메뉴","Window size and ratio quick menu")
+            if(direct) anchorText("창","Window") else context.getString(R.string.remote_action_window),
+            if(direct) anchorText("창 위치 · 크기 · 비율 · 프리셋","Window position, size, ratio and presets")
                 else context.getString(R.string.remote_window_description),
-            { if(direct) openAnchorMenu(true) else actions.toggleMaximize() }) { toggleZonePicker() }
+            { if(direct) openAnchorMenu() else actions.toggleMaximize() })
     }
 
     private val anchorController get()=actions as? RemoteDexController
     private var anchorMode=false
-    private var anchorSizePage=false
-    private var anchorPresetPage=false
+    private var anchorPage=WindowEditorPage.PLACE
+    private var anchorApplying=false
     private var anchorStep=5
     private var anchorProfile:AnchorQuickPolicy.Profile?=null
     private var anchorBusy=false
@@ -1548,6 +1546,7 @@ class RemoteControllerOverlay(
         anchorToken++
         anchorMode=false
         anchorBusy=false
+        anchorApplying=false
         anchorWorkspace=null
         anchorSelected=null
         anchorController?.setAnchorMenuOpen(false)
@@ -1560,25 +1559,37 @@ class RemoteControllerOverlay(
         mainHandler.post { requestRender() }
     }
 
-    private fun openAnchorMenu(sizePage:Boolean):Boolean {
+    private fun openAnchorMenu():Boolean {
         val controller=anchorController ?: return actions.openAnchorPlacement()
         if(anchorMode || zoneMode) return false
         resetPad()
         actions.endDrag()
         settingsOpen=false
-        anchorMode=true; anchorSizePage=sizePage; anchorPresetPage=false; anchorBusy=true
-        anchorWorkspace=null; anchorSelected=null
+        anchorMode=true
+        anchorPage=WindowEditorPage.PLACE
+        anchorApplying=false
+        controller.setAnchorMenuOpen(true)
+        return refreshAnchorMenu()
+    }
+
+    private fun refreshAnchorMenu():Boolean {
+        val controller=anchorController ?: return false
+        if(!anchorMode || anchorApplying) return false
+        anchorBusy=true
+        anchorWorkspace=null
+        anchorSelected=null
         anchorMessage=anchorText("실제 창 확인 중","Reading real windows")
         val token=++anchorToken
-        controller.setAnchorMenuOpen(true)
         val accepted=controller.readAnchorWorkspace { w ->
             if(!anchorMode || token!=anchorToken) return@readAnchorWorkspace
             anchorBusy=false; anchorWorkspace=w
-            anchorSelected=w?.preferredTaskId ?: w?.tasks?.firstOrNull()?.id
-            anchorMessage=if(w==null) anchorText("조회 실패 · 다시 열기","Read failed · reopen") else ""
+            // Prefer the verified foreground task, or the only task. Never silently choose
+            // the first of several windows when the foreground identity is ambiguous.
+            anchorSelected=w?.preferredTaskId ?: w?.tasks?.singleOrNull()?.id
+            anchorMessage=if(w==null) anchorText("조회 실패 · 다시 읽기","Read failed · retry") else ""
             requestRender()
         }
-        if(!accepted) {
+        if(!accepted && anchorMode && token==anchorToken) {
             anchorBusy=false
             anchorMessage=anchorText("Shizuku / DeX 상태 확인","Check Shizuku / DeX")
         }
@@ -1586,39 +1597,43 @@ class RemoteControllerOverlay(
         return accepted
     }
 
-    private fun anchorRailClose():View=railButton(R.drawable.ic_remote_close,anchorText("닫기","Close"),
-        anchorText("터치패드로 돌아가기","Return to touchpad"),{ closeAnchorMenu(); requestRender() })
-    private fun anchorRailPage(size:Boolean):View=railButton(
-        if(size) R.drawable.ic_remote_window_size else R.drawable.ic_remote_zone,
-        if(size) anchorText("크기","Size") else anchorText("위치","Place"),
-        if(size) anchorText("창 크기 / 비율","Window size / ratio") else anchorText("창 앵커","Window anchor"),
-        { if(!anchorBusy) { anchorSizePage=size; anchorPresetPage=false; requestRender() } }).apply {
-            if(!anchorPresetPage && anchorSizePage==size) background=rounded(Color.rgb(47,95,137),12f)
+    private fun anchorRailClose():View=railButton(R.drawable.ic_remote_back,anchorText("패드","Pad"),
+        anchorText("창 메뉴 닫고 터치패드로 돌아가기","Close window menu and return to touchpad"),
+        { closeAnchorMenu(); requestRender() }).apply { isEnabled=!anchorApplying }
+
+    private fun anchorRailPage(page:WindowEditorPage):View {
+        val (icon,label,desc)=when(page) {
+            WindowEditorPage.PLACE -> Triple(R.drawable.ic_remote_zone,anchorText("위치","Place"),anchorText("앵커 · 전체 · 교환","Anchor, full, swap"))
+            WindowEditorPage.SIZE -> Triple(R.drawable.ic_remote_window_size,anchorText("크기","Size"),anchorText("창 폭 · 높이 · 비율","Window width, height, ratio"))
+            WindowEditorPage.PRESETS -> Triple(R.drawable.ic_remote_expand,anchorText("저장","Presets"),anchorText("A/B 배치 프리셋","A/B placement presets"))
+        }
+        return railButton(icon,label,desc,{ if(!anchorBusy) {
+            anchorPage=page
+            if(anchorWorkspace!=null) anchorMessage=""
+            requestRender()
+        } }).apply {
+            if(anchorPage==page) background=rounded(Color.rgb(47,95,137),12f)
             isEnabled=!anchorBusy
         }
-    private fun anchorRailMore():View=railButton(R.drawable.ic_remote_expand,anchorText("프리셋","Preset"),
-        anchorText("빠른 프리셋 및 상세 배치","Quick presets and detailed placement"),{
-            if(!anchorBusy) { anchorPresetPage=true; requestRender() }
-        }).apply {
-            if(anchorPresetPage) background=rounded(Color.rgb(47,95,137),12f)
-            isEnabled=!anchorBusy
-        }
+    }
 
     private fun submitAnchor(action:AnchorWorkspace.Action) {
         val w=anchorWorkspace ?: return
         val controller=anchorController ?: return
         if(!anchorMode || anchorBusy || w.plan(action)==null) return
         anchorBusy=true
-        anchorMessage=anchorText("적용 확인 중","Verifying resize")
+        anchorApplying=true
+        anchorMessage=anchorText("적용 확인 중","Verifying window")
         val token=anchorToken
         val accepted=controller.applyAnchorPlacement(w,action) { message,actual ->
             if(!anchorMode || token!=anchorToken) return@applyAnchorPlacement
             anchorBusy=false
+            anchorApplying=false
             anchorWorkspace=actual
             if(actual!=null && action is AnchorWorkspace.Action.PlacePixels)
                 anchorMemory.remember(actual,action.taskId,action.spec)
             if(action==AnchorWorkspace.Action.Swap) anchorMemory.clear()
-            anchorMessage=if(actual==null) anchorText("실패 · 다시 조회 필요","Failed · reopen to read")
+            anchorMessage=if(actual==null) anchorText("실패 · 다시 읽기","Failed · retry")
                 else if(action is AnchorWorkspace.Action.PlacePixels && action.spec.anchor!=AnchorPlacement.Anchor.FULL &&
                     action.spec.aspect!=AnchorPlacement.Aspect.FREE &&
                     action.spec.width.toLong()*action.spec.aspect.h>actual.work.height.toLong()*action.spec.aspect.w)
@@ -1627,8 +1642,8 @@ class RemoteControllerOverlay(
             requestRender()
         }
         if(!accepted) {
-            anchorBusy=false; anchorWorkspace=null
-            anchorMessage=anchorText("대상 변경 · 다시 열기","Target changed · reopen")
+            anchorBusy=false; anchorApplying=false; anchorWorkspace=null
+            anchorMessage=anchorText("대상 변경 · 다시 읽기","Target changed · retry")
         }
         requestRender()
     }
@@ -1647,13 +1662,23 @@ class RemoteControllerOverlay(
                 .getOrDefault(pkg.substringAfterLast('.'))
         }
         addView(TextView(context).apply {
-            text=if(anchorMessage.isNotEmpty()) anchorMessage else if(task!=null)
+            text=if(task!=null && w!=null)
                 "${label(task)} · ${task.bounds.width}×${task.bounds.height} · ${edit?.aspect?.label ?: "?"} · "+
-                    anchorText("폭 ","W ")+((100L*task.bounds.width+w!!.work.width/2)/w.work.width)+"%"
-                else anchorText("창 선택","Select window")
+                    anchorText("폭 ","W ")+((100L*task.bounds.width+w.work.width/2)/w.work.width)+"%"
+                else anchorText("조절할 창 선택","Select a window")
             textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.WHITE)
             maxLines=2; ellipsize=TextUtils.TruncateAt.END
         },LinearLayout.LayoutParams(-1,-2))
+        if(anchorMessage.isNotBlank()) addView(TextView(context).apply {
+            text=anchorMessage; textSize=11f; gravity=Gravity.CENTER
+            setTextColor(Color.LTGRAY); maxLines=2; ellipsize=TextUtils.TruncateAt.END
+        },LinearLayout.LayoutParams(-1,-2))
+        // Large, click-only rows. Scroll only if the actual rotated handset is too short.
+        val rows=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
+        addView(android.widget.ScrollView(context).apply {
+            isFillViewport=true
+            addView(rows,android.widget.FrameLayout.LayoutParams(-1,-2))
+        },LinearLayout.LayoutParams(-1,0,1f))
         fun key(title:String,description:String=title,active:Boolean=false,enabled:Boolean=true,run:()->Unit):View =
             textButton(title).apply {
                 textSize=15f; maxLines=2; ellipsize=TextUtils.TruncateAt.END
@@ -1673,23 +1698,25 @@ class RemoteControllerOverlay(
                     addView(v,LinearLayout.LayoutParams(0,-1,1f).apply { if(index>0) leftMargin=dp(3) })
                 }
             }
-            addView(row,LinearLayout.LayoutParams(-1,0,1f).apply { topMargin=dp(3) })
+            rows.addView(row,LinearLayout.LayoutParams(-1,dp(RemotePanelLayout.EDITOR_ROW_DP)).apply { topMargin=dp(3) })
         }
-        if(w==null || id==null || task==null) {
-            addView(View(context),LinearLayout.LayoutParams(-1,0,1f))
+        if(w==null) {
+            if(!anchorBusy) line(key(anchorText("다시 읽기","Retry read")) { refreshAnchorMenu() })
             return@apply
         }
         if(w.tasks.size<=2) {
             line(*w.tasks.map { t ->
-                key(label(t),label(t)+" #"+t.id,active=t.id==id) { anchorSelected=t.id; requestRender() }
+                key(label(t),label(t)+" #"+t.id,active=t.id==id) { anchorSelected=t.id; anchorMessage=""; requestRender() }
             }.toTypedArray())
         } else {
-            line(key(label(task)+" #"+task.id,active=true) {},
+            line(key(task?.let { label(it)+" #"+it.id } ?: anchorText("미선택","None"),active=task!=null) {},
                 key(anchorText("다음 창","Next")) {
-                    anchorSelected=w.tasks[(w.tasks.indexOf(task)+1)%w.tasks.size].id; requestRender()
+                    val index=task?.let { w.tasks.indexOf(it) } ?: -1
+                    anchorSelected=w.tasks[(index+1)%w.tasks.size].id; anchorMessage=""; requestRender()
                 })
         }
-        if(anchorPresetPage) {
+        if(id==null || task==null) return@apply
+        if(anchorPage==WindowEditorPage.PRESETS) {
             val profiles=AnchorQuickPolicy.Profile.entries
             val names=listOf("2D","UW","SBS")
             line(*profiles.mapIndexed { i,profile ->
@@ -1725,11 +1752,10 @@ class RemoteControllerOverlay(
             line(key(anchorText("전체","Full")) {
                 submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorPlacement.Pixels(AnchorPlacement.Anchor.FULL,w.work.width,w.work.height)))
             })
-            addView(View(context),LinearLayout.LayoutParams(-1,0,3f))
             return@apply
         }
         fun place(next:AnchorPlacement.Pixels)=submitAnchor(AnchorWorkspace.Action.PlacePixels(id,next))
-        if(!anchorSizePage) {
+        if(anchorPage==WindowEditorPage.PLACE) {
             val names=listOf("↖","↑","↗","←","●","→","↙","↓","↘")
             val descriptions=intArrayOf(R.string.anchor_tl,R.string.anchor_t,R.string.anchor_tr,
                 R.string.anchor_l,R.string.anchor_c,R.string.anchor_r,R.string.anchor_bl,R.string.anchor_b,R.string.anchor_br)
@@ -1761,9 +1787,15 @@ class RemoteControllerOverlay(
                 else line(less,more)
             }
             sizeLine(AnchorQuickEditor.Axis.BOTH,anchorText("축소 −","Smaller −"),anchorText("확대 +","Larger +"))
-            val free=edit.aspect==AnchorPlacement.Aspect.FREE
-            sizeLine(AnchorQuickEditor.Axis.WIDTH,anchorText("너비 −","Width −"),anchorText("너비 +","Width +"),free)
-            sizeLine(AnchorQuickEditor.Axis.HEIGHT,anchorText("높이 −","Height −"),anchorText("높이 +","Height +"),free)
+            if(edit.aspect==AnchorPlacement.Aspect.FREE) {
+                sizeLine(AnchorQuickEditor.Axis.WIDTH,anchorText("너비 −","Width −"),anchorText("너비 +","Width +"))
+                sizeLine(AnchorQuickEditor.Axis.HEIGHT,anchorText("높이 −","Height −"),anchorText("높이 +","Height +"))
+            } else {
+                rows.addView(TextView(context).apply {
+                    text=anchorText("가로 폭 기준 · 높이는 비율에 맞춰 자동 조정","Width based · height follows ratio")
+                    textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.LTGRAY)
+                },LinearLayout.LayoutParams(-1,dp(32)))
+            }
         }
     }
 
@@ -1780,7 +1812,7 @@ class RemoteControllerOverlay(
     }
 
     private fun toggleZonePicker(): Boolean {
-        if(zoneMoving) return false
+        if(zoneMoving || anchorMode) return false
         if(zoneMode) {
             actions.cancelZonePicker()
             clearZonePickerUi()
@@ -1810,19 +1842,10 @@ class RemoteControllerOverlay(
         return ok
     }
 
-    private fun zoneButton(): View {
-        val arrange: (() -> Boolean)? = if (zoneMode) null else actions::arrangeZoneWindows
-        val direct=!zoneMode && anchorController?.anchorMenuAvailable()==true
-        return railButton(R.drawable.ic_remote_zone,
-            if(direct) anchorText("위치","Place") else context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
-            if(direct) anchorText("창 위치 빠른 메뉴","Window anchor quick menu")
-                else context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
-            { if (zoneMode) toggleZonePicker() else if(anchorController?.anchorMenuAvailable()==true)
-                openAnchorMenu(false) else actions.openAnchorPlacement() }, hold = arrange).apply {
-            if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
-            isEnabled=!zoneMoving
-        }
-    }
+    private fun zoneCancelButton():View =
+        railButton(R.drawable.ic_remote_back,context.getString(R.string.zone_cancel_short),
+            context.getString(R.string.zone_cancel_description),{ toggleZonePicker() })
+            .apply { isEnabled=!zoneMoving }
 
     private fun zoneHelpButton(): View = textButton(context.getString(R.string.zone_help_short)).apply {
         textSize = 10f
@@ -2035,128 +2058,78 @@ class RemoteControllerOverlay(
     }
 
     private fun settingsRows(rowDp: Int): List<Pair<View, Int>> = buildList {
+        // Common input controls, then explicitly named advanced layout operations.
+        add(cursorToggle() to rowDp)
         add(buttonRow(
-            settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
-            settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
+            settingsAction(anchorText("커서 중앙","Center cursor")) {
+                settingsOpen=false; requestRender(); actions.recenter()
+            },
+            settingsAction(anchorText("디밍 설정","Dimming settings")) {
+                runCatching { service.startActivity(SettingsActivity.dimmingIntent(service).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onFailure { Toast.makeText(context,R.string.native_dex_open_failed,Toast.LENGTH_SHORT).show() }
+            },
         ) to rowDp)
+        add(speedStepper(context.getString(R.string.remote_quick_touchpad_speed),
+            { prefs.pointerSpeed },RemoteDockPrefs.TOUCHPAD_SPEED_MIN,RemoteDockPrefs.TOUCHPAD_SPEED_MAX) {
+                touchpadSpeed=it; prefs.pointerSpeed=it
+            } to rowDp)
+        add(speedStepper(context.getString(R.string.remote_quick_air_sensitivity),
+            { prefs.airSensitivity },RemoteDockPrefs.AIR_SENSITIVITY_MIN,RemoteDockPrefs.AIR_SENSITIVITY_MAX) {
+                actions.setAirSensitivity(it)
+            } to rowDp)
+        add(buttonRow(dimToggle(), headToggle()) to rowDp)
         if(anchorController?.anchorMenuAvailable()==true) {
+            add(TextView(context).apply {
+                text=anchorText("고급 · 고정 Zone (여러 창 배치용)","Advanced · fixed Zones (multiple windows)")
+                textSize=12f; gravity=Gravity.CENTER_VERTICAL; setTextColor(OFF_TEXT_COLOR)
+            } to 28)
+            add(buttonRow(
+                settingsAction(anchorText("Zone 개별 이동","Move to Zone")) {
+                    settingsOpen=false
+                    toggleZonePicker()
+                },
+                settingsAction(anchorText("Zone 일괄 배치","Arrange Zones")) {
+                    settingsOpen=false
+                    requestRender()
+                    actions.arrangeZoneWindows()
+                }
+            ) to rowDp)
+            add(settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() } to rowDp)
+            add(settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) } to rowDp)
             add(settingsLink(R.string.aura_direct_hardware_quick) {
                 if(anchorController?.openAuraHardwareSettings()!=true)
                     Toast.makeText(context,anchorText("Aura 연결 또는 제어 상태 확인","Check Aura connection or busy state"),Toast.LENGTH_SHORT).show()
             } to rowDp)
         }
-        val touchpad = speedButton(SpeedControl.TOUCHPAD, prefs.pointerSpeed)
-        val airMouse = speedButton(SpeedControl.AIR_MOUSE, prefs.airSensitivity)
-        add(buttonRow(touchpad, airMouse) to rowDp)
-        val slider = when (speedControl) {
-            SpeedControl.TOUCHPAD -> sliderRow(
-                context.getString(SpeedControl.TOUCHPAD.labelRes),
-                prefs.pointerSpeed,
-                RemoteDockPrefs.TOUCHPAD_SPEED_MIN,
-                RemoteDockPrefs.TOUCHPAD_SPEED_MAX,
-            ) { speed ->
-                touchpadSpeed = speed
-                prefs.pointerSpeed = speed
-                updateSpeedButton(touchpad, SpeedControl.TOUCHPAD, speed)
-            }
-            SpeedControl.AIR_MOUSE -> sliderRow(
-                context.getString(SpeedControl.AIR_MOUSE.labelRes),
-                prefs.airSensitivity,
-                RemoteDockPrefs.AIR_SENSITIVITY_MIN,
-                RemoteDockPrefs.AIR_SENSITIVITY_MAX,
-            ) { sensitivity ->
-                actions.setAirSensitivity(sensitivity)
-                updateSpeedButton(airMouse, SpeedControl.AIR_MOUSE, sensitivity)
-            }
-            null -> null
-        }
-        if (slider != null) add(slider to SLIDER_ROW_DP)
-        add(buttonRow(dimToggle(), headToggle()) to rowDp)
     }
 
-    private fun speedButton(control: SpeedControl, value: Float): TextView {
-        val label = context.getString(control.labelRes)
-        return momentary(label, label, textSize = 12f) {
-            speedControl = if (speedControl == control) null else control
-            requestRender()
-        }.apply {
-            isSelected = speedControl == control
-            if (isSelected) background = rounded(ACTIVE_COLOR, 18f)
-            updateSpeedButton(this, control, value)
-        }
+    private fun settingsAction(label:String,run:()->Unit):View=momentary(label,label,textSize=13f,run=run).apply {
+        maxLines=2
+        ellipsize=TextUtils.TruncateAt.END
     }
 
-    private fun updateSpeedButton(button: TextView, control: SpeedControl, value: Float) {
-        val label = context.getString(control.labelRes)
-        val multiplier = multiplierLabel(value)
-        button.text = "$label · $multiplier"
-        button.contentDescription = "$label, $multiplier"
+    private fun speedStepper(caption:String,get:()->Float,min:Float,max:Float,set:(Float)->Unit):View {
+        fun label()=caption+" · "+multiplierLabel(get())
+        val value=TextView(context).apply {
+            text=label(); textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.WHITE)
+            maxLines=2; ellipsize=TextUtils.TruncateAt.END
+        }
+        fun stepButton(delta:Int):View=momentary(if(delta<0) "−" else "+",
+            caption+if(delta<0) " −0.05" else " +0.05") {
+                set(RemotePanelLayout.speedStep(get(),delta,min,max))
+                value.text=label()
+            }
+        return LinearLayout(context).apply {
+            orientation=LinearLayout.HORIZONTAL
+            addView(stepButton(-1),LinearLayout.LayoutParams(dp(52),-1))
+            addView(value,LinearLayout.LayoutParams(0,-1,1f))
+            addView(stepButton(1),LinearLayout.LayoutParams(dp(52),-1))
+        }
     }
 
     private fun settingsLink(labelRes: Int, open: () -> Unit): View {
         val label = context.getString(labelRes)
-        return momentary(label, label) { open() }
-    }
-
-    /**
-     * A slider for a multiplier from [lowest] to [highest] in [SLIDER_STEP] steps: its caption and
-     * current value above, the bar below. [onChange] gets every value the finger picks and the
-     * value text follows, without a re-render (that would cut the drag).
-     */
-    private fun sliderRow(caption: String, value: Float, lowest: Float, highest: Float, onChange: (Float) -> Unit): View {
-        val valueText = TextView(context).apply {
-            text = multiplierLabel(value)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        }
-        val bar = SeekBar(context).apply {
-            min = (lowest / SLIDER_STEP).roundToInt()
-            max = (highest / SLIDER_STEP).roundToInt()
-            progress = (value / SLIDER_STEP).roundToInt()
-            contentDescription = caption
-            progressTintList = ColorStateList.valueOf(ACTIVE_COLOR)
-            progressBackgroundTintList = ColorStateList.valueOf(OFF_STROKE_COLOR)
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val picked = progress * SLIDER_STEP
-                    valueText.text = multiplierLabel(picked)
-                    onChange(picked)
-                }
-
-                override fun onStartTrackingTouch(seekBar: SeekBar) {
-                    android.util.Log.d(logTag, "slider $caption start")
-                }
-
-                override fun onStopTrackingTouch(seekBar: SeekBar) {
-                    android.util.Log.d(logTag, "slider $caption = " + multiplierLabel(seekBar.progress * SLIDER_STEP))
-                }
-            })
-        }
-        return LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(2), dp(4), dp(2))
-            background = outlined(Color.argb(255, 88, 94, 104), 12f, fill = Color.argb(220, 40, 44, 50))
-            val top = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(context).apply {
-                    text = caption
-                    textSize = 11f
-                    setTextColor(OFF_TEXT_COLOR)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(valueText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(8)
-                })
-            }
-            addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)))
-        }
+        return settingsAction(label) { open() }
     }
 
     private fun multiplierLabel(value: Float): String = String.format(Locale.US, "%.2f×", value)
@@ -2200,13 +2173,7 @@ class RemoteControllerOverlay(
         DimTileService.refresh(service)
     }
 
-    /**
-     * The DeX system cursor switch: no longer shown in the sheet (spec section S-8), kept with its
-     * pref for a return. Off by default (spec section S), since
-     * it needs Shizuku and every button works without it. On/off is the saved choice; when it is on
-     * but the system cursor is not in use (Shizuku or the virtual mouse not ready) an amber second
-     * line says so.
-     */
+    /** Explicit system cursor option; overlay cursor remains the default and fallback. */
     private fun cursorToggle(): View {
         val wanted = prefs.systemCursor
         val active = actions.systemCursorActive
@@ -2538,7 +2505,7 @@ class RemoteControllerOverlay(
                 (if (system) "\n$SYSTEM_TWO_FINGER_HINT" else "") + "\n$THREE_FINGER_HINT\n$airHint"
             system -> "DeX 커서 TOUCHPAD\n$drag\n$SYSTEM_TWO_FINGER_HINT\n$THREE_FINGER_HINT\n$railHint"
             else -> "DeX TOUCHPAD\n$drag\n두 손가락 ↑↓ = 커서 아래 창 스와이프\n$THREE_FINGER_HINT\n$railHint"
-        } + "\n${context.getString(R.string.remote_pad_menu_hint)}"
+        } + if(anchorController?.anchorMenuAvailable()==true) "\n${context.getString(R.string.remote_pad_menu_hint)}" else ""
     }
 
     /** Hands one window touch event of the touchpad to [touchRouter], per contact, at its event time. */
@@ -2764,11 +2731,6 @@ class RemoteControllerOverlay(
 
         // Screen budgets for the pad, settings and single rail are calculated by RemotePanelLayout.
 
-        /** Height of a slider row in the settings sheet (caption and value over the bar). */
-        const val SLIDER_ROW_DP = 52
-
-        /** Step of the speed and sensitivity sliders (one SeekBar unit). */
-        const val SLIDER_STEP = 0.05f
 
         /** Two-finger travel per wheel notch with the system cursor (spec E). */
         const val SCROLL_STEP_DP = 28

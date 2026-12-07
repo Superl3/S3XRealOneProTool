@@ -470,8 +470,9 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             !overlay -> R.string.native_dex_allow_overlay
             else -> R.string.native_dex_open_remote
         })
-        // Permissions can be prepared before plugging in. Camera permission is not a prerequisite.
-        btnNativeRemote.isEnabled = display != null || !accessibility || !overlay
+        // Always allow a deliberate retry, including a stale display-monitor snapshot.
+        // The service still requires a real selected display and the overlay permission.
+        btnNativeRemote.isEnabled = true
         btnNativeFov.isEnabled = accessibility && display != null
     }
 
@@ -483,7 +484,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
             !Settings.canDrawOverlays(this) ->
                 runBestEffortIntent(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:$packageName")))
-            HandMouseAccessibilityService.instance?.showDexRemote() == true -> moveTaskToBack(true)
+            HandMouseAccessibilityService.instance?.showDexRemote() == true -> Unit
             else -> Toast.makeText(this, R.string.native_dex_open_failed, Toast.LENGTH_LONG).show()
         }
     }
