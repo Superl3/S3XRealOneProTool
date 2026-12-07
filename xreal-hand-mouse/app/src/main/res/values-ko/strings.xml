@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Eye Tools fork: 한국어. 여기 없는 문자열은 values/strings.xml(영어)로 대체됩니다. -->
 <resources>
-    <string name="app_name">XREAL Eye Tools</string>
+    <string name="app_name">XREAL Tool</string>
     <string name="notif_channel_capture">Eye 카메라 캡처</string>
     <string name="notif_capture_text">Eye 카메라 캡처 중</string>
-    <string name="accessibility_steps">1. 아래 \"접근성 설정 열기\"를 누르세요\n2. 목록에서 \"XREAL Eye Tools\"를 찾으세요\n3. 켜고 확인하세요</string>
+    <string name="accessibility_steps">1. 아래 \"접근성 설정 열기\"를 누르세요\n2. 목록에서 \"XREAL Tool\"를 찾으세요\n3. 켜고 확인하세요</string>
     <string name="btn_open_accessibility_settings">접근성 설정 열기</string>
     <string name="gestures_list">손 이동 — 커서 (트랙패드 방식)\n짧은 핀치 또는 주먹 — 탭, 짧은 핀치 두 번 — 더블탭\n핀치 유지하며 이동 — 드래그\n제자리에서 롱 핀치 — 메뉴 → 손을 좌/상/우로 → 핀치로 확정\n메뉴에서 주먹 — 취소, 주먹 2초 유지 — 커서 중앙 정렬 (설정, 기본 꺼짐)</string>
 
@@ -232,7 +232,7 @@
         <item>1/30초 — 밤에 가장 밝음, 움직임 번짐 (프레임이 절반으로 줄 수 있음)</item>
     </string-array>
     <string name="remote_overlay_permission_title">리모트: 다른 앱 위에 표시</string>
-    <string name="remote_overlay_permission_needed">Eye Tools 설정 → 리모트: 다른 앱 위에 표시 권한을 허용하세요. 리모트가 알림창 아래에 표시됩니다.</string>
+    <string name="remote_overlay_permission_needed">XREAL Tool 설정 → 리모트: 다른 앱 위에 표시 권한을 허용하세요. 리모트가 알림창 아래에 표시됩니다.</string>
     <string name="remote_overlay_permission_granted">허용됨. 리모트는 일반 앱 오버레이 레이어에 표시됩니다.</string>
     <string name="settings_dimming_title">디밍 세부 설정</string>
     <string name="pref_cat_display">디스플레이</string>

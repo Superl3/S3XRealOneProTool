@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
         state=null;detail=null;note=null;main=null;pairing=null;wifiButton=null;
         stageOne=stageTwo=stageThree=null;credentialsCard=pairingCard=null;helpButton=null;
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header);
-        TextView brand=new TextView(this);brand.setText("PUCK Bridge");brand.setTextSize(24);brand.setTypeface(null,Typeface.BOLD);brand.setTextColor(INK);
+        TextView brand=new TextView(this);brand.setText(R.string.app_name);brand.setTextSize(24);brand.setTypeface(null,Typeface.BOLD);brand.setTextColor(INK);
         header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         if(!role.isEmpty()){
             header.addView(iconButton(R.drawable.bridge_info,"연결 정보",this::overview),new LinearLayout.LayoutParams(dp(48),dp(48)));

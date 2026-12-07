@@ -66,7 +66,7 @@ public final class BridgeService extends Service {
         nm.createNotificationChannel(new NotificationChannel("bridge","Wireless bridge",NotificationManager.IMPORTANCE_LOW));
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BridgeService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
         startForeground(1,new Notification.Builder(this,"bridge").setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("PUCK Bridge / phone").setContentText("Private wireless sharing")
+            .setContentTitle("XREAL Bridge / phone").setContentText("Private wireless sharing")
             .addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).build());
         try {
             WifiManager wm=getApplicationContext().getSystemService(WifiManager.class);

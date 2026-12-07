@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">XREAL Eye Tools</string>
+    <string name="app_name">XREAL Tool</string>
     <string name="notif_channel_capture">Eye camera capture</string>
     <string name="notif_capture_text">Capturing eye camera</string>
     <string name="status_idle">Needs access</string>
@@ -37,7 +37,7 @@
     <string name="setup_onetime_note">If the glasses won\'t connect, tap 1 then 2 again. With auto-connect on in Settings, the USB prompt appears a few seconds after you plug in.</string>
     <string name="status_permissions_ready">Ready</string>
     <string name="countdown_accept_usb_prompt">Accept the USB prompt now — %1$ds</string>
-    <string name="accessibility_steps">1. Tap \"Open Accessibility Settings\" below\n2. Find \"XREAL Eye Tools\" in the list\n3. Enable it and confirm</string>
+    <string name="accessibility_steps">1. Tap \"Open Accessibility Settings\" below\n2. Find \"XREAL Tool\" in the list\n3. Enable it and confirm</string>
     <string name="section_gestures">GESTURES</string>
     <string name="gestures_list">Move hand — cursor (trackpad style)\nShort pinch or fist — tap; two short pinches — double tap\nHold pinch and move — drag\nStationary long pinch — menu; move left/up/right, then pinch to confirm\nFist in menu — cancel; hold fist 2s to recenter cursor (setting, off by default)</string>
     <string name="section_voice_commands">VOICE COMMANDS</string>
@@ -278,7 +278,7 @@
         <item>300</item>
     </string-array>
     <string name="remote_overlay_permission_title">Remote: display over other apps</string>
-    <string name="remote_overlay_permission_needed">Enable Eye Tools under Settings → Remote: display over other apps. This keeps the Remote below the notification shade.</string>
+    <string name="remote_overlay_permission_needed">Enable XREAL Tool under Settings → Remote: display over other apps. This keeps the Remote below the notification shade.</string>
     <string name="remote_overlay_permission_granted">Allowed. The Remote uses the normal application overlay layer.</string>
     <string name="settings_dimming_title">Dimming settings</string>
     <string name="pref_cat_display">Display</string>

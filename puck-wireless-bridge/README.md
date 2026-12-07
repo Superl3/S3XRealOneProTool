@@ -1,6 +1,6 @@
-# PUCK Wireless Bridge — 0.5 alpha
+# XREAL Bridge — 0.5 alpha
 
-Standalone phone/Puck app (one APK, two roles). Separate from Eye Tools direct-Aura work. Android 10+; no USB tether, root, cloud server or ordinary Internet-sharing hotspot. The phone runs a temporary WPA2 Wi-Fi Direct group and a cellular-bound authenticated SOCKS5 relay. The PUCK joins as a Wi-Fi client; an Android VpnService routes IPv4/IPv6 through a pinned native HEV tunnel. The phone may expose a local Wi-Fi AP-like P2P group, but does not enable system tethering.
+Standalone phone/Puck app (one APK, two roles), previously Puck Wireless Bridge. Separate from XREAL Tool direct-Aura work. This is an independent, unofficial app; package identity and existing protocol are unchanged. Android 10+; no USB tether, root, cloud server or ordinary Internet-sharing hotspot. The phone runs a temporary WPA2 Wi-Fi Direct group and a cellular-bound authenticated SOCKS5 relay. The PUCK joins as a Wi-Fi client; an Android VpnService routes IPv4/IPv6 through a pinned native HEV tunnel. The phone may expose a local Wi-Fi AP-like P2P group, but does not enable system tethering.
 
 **Hardware acceptance remains NOT TESTED.** A successful APK build or SOCKS TCP probe does not prove VPN/UDP/XREAL firmware compatibility.
 

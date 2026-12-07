@@ -52,7 +52,7 @@ public final class PuckVpnService extends VpnService {
             nm.createNotificationChannel(new NotificationChannel("vpn","PUCK VPN",NotificationManager.IMPORTANCE_LOW));
             PendingIntent stop=PendingIntent.getService(this,21,new Intent(this,PuckVpnService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
             startForeground(22,new Notification.Builder(this,"vpn").setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("PUCK Bridge VPN").setContentText("Private phone connection")
+                .setContentTitle("XREAL Bridge VPN").setContentText("Private phone connection")
                 .addAction(new Notification.Action.Builder(null,"Disconnect",stop).build()).setOngoing(true).build());
             foreground=true;
             requestWifi();
@@ -150,7 +150,7 @@ public final class PuckVpnService extends VpnService {
         try{
             // Exclusion prevents recursive routing for the tunnel process. IPv6 is routed too,
             // so unsupported traffic is not silently sent via the default network.
-            Builder builder=new Builder().setSession("PUCK Wireless Bridge").setMtu(1400)
+            Builder builder=new Builder().setSession("XREAL Bridge").setMtu(1400)
                 .addAddress("198.18.0.1",30).addRoute("0.0.0.0",0).addDnsServer("1.1.1.1")
                 .addAddress("fc00::1",64).addRoute("::",0)
                 .addDisallowedApplication(getPackageName()).setUnderlyingNetworks(new Network[]{target})

@@ -1,4 +1,4 @@
-# XREAL Eye Tools
+# XREAL Tool & XREAL Bridge
 
 XREAL One Pro + Eye를 Android 휴대폰과 Samsung DeX에서 사용하는 비공식 앱입니다. Eye 영상 녹화·사진 촬영, 손 추적 마우스, 화면 밝기 조절 기능을 제공합니다. [nudou350/Xreal-tools](https://github.com/nudou350/Xreal-tools)의 Apache-2.0 기반 포크이며, XREAL의 공식 앱이 아닙니다.
 
@@ -6,11 +6,17 @@ XREAL One Pro + Eye를 Android 휴대폰과 Samsung DeX에서 사용하는 비�
 
 Aura 직결 연구, DeX 리모컨과 수동 Zone 선택, 하드웨어 제어 및 Outdoor Vision FX를 통합합니다. 휴대폰 리모컨의 Zone 버튼 또는 창 크기 버튼 길게 누르기로 현재 최상위 DeX 창을 선택 영역에 이동하거나 교환합니다. [수동 Zone 사용 및 검증 문서](docs/MANUAL_DEX_ZONE_PICKER.md)를 참고하세요. Aura 직결 RGB 카메라 활성화는 미검증이며, 이 통합 버전의 CI 및 실제 기기 결과는 [Actions](https://github.com/Superl3/S3XRealOneProTool/actions)와 테스트 기록에서 확인합니다.
 
-[Focus Rally XR](focus-rally-xr/)은 별도 Android 앱 및 별도 CI/APK로 포함됩니다. Eye Tools에 XR Scene이나 게임을 통합하지 않습니다.
+[Focus Rally XR](focus-rally-xr/)은 별도 Android 앱 및 별도 CI/APK로 포함됩니다. XREAL Tool에 XR Scene이나 게임을 통합하지 않습니다.
+
+## 앱 이름 및 호환성
+
+- **XREAL Tool**: 기존 XREAL Eye Tools (패키지 `io.github.xrealeyetools`).
+- **XREAL Bridge**: 기존 Puck Wireless Bridge (패키지 `io.github.superl3.puckbridge`), [연결 가이드](puck-wireless-bridge/README.md).
+- 앱 이름과 런처 아이콘만 갱신하며 패키지 ID, 서명 설정, 프로토콜 및 기존 데이터 경로는 유지합니다. 이 프로젝트는 XREAL 공식 앱이 아닙니다. 기존 배포 APK에는 이전 이름이 표시됩니다.
 
 ## APK 설치
 
-아래 저장소 내 APK는 기존 0.7.1 배포본이며 통합 main의 최신 소스 빌드가 아닙니다. 최신 통합 소스의 APK는 성공한 Eye Tools Android CI의 아티팩트를 확인하세요.
+아래 저장소 내 APK는 기존 0.7.1 배포본이며 통합 main의 최신 소스 빌드가 아닙니다. 최신 통합 소스의 APK는 성공한 Eye Tools Android CI (기존 워크플로 이름)의 아티팩트를 확인하세요.
 
 **현재 버전: 0.7.1-eyetools · Android 14 이상 · arm64**
 
@@ -56,4 +62,4 @@ Linux/macOS에서는 `./gradlew assembleRelease`를 사용합니다. 배포용 `
 
 ## English
 
-XREAL Eye Tools is an independent Android app for XREAL One Pro + Eye and Samsung DeX. Download the [installable APK](apk/XrealEyeTools-0.7.1-release.apk), then allow the requested Android and USB permissions. It supports English and Korean UI and voice commands. See the [Korean installation guide](docs/INSTALL_KO.md) for setup and troubleshooting. This project is not affiliated with XREAL.
+XREAL Tool is an independent Android app for XREAL One Pro + Eye and Samsung DeX. Download the [installable APK](apk/XrealEyeTools-0.7.1-release.apk), then allow the requested Android and USB permissions. It supports English and Korean UI and voice commands. See the [Korean installation guide](docs/INSTALL_KO.md) for setup and troubleshooting. This project is not affiliated with XREAL.
