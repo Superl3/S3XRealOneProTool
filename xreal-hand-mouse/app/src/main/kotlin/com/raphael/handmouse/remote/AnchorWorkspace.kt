@@ -7,10 +7,15 @@ internal data class AnchorWorkspace(
     val density: Int,
     val tasks: List<DexTasks.Task>,
     val preferredTaskId: Int?,
+    // Full task census includes hidden tasks; never confuse a focus change with a launch.
+    val observed:List<DexTasks.Task> = tasks,
 ) {
     sealed interface Action {
         data class Place(val taskId: Int, val spec: AnchorPlacement.Spec): Action
         data class PlacePixels(val taskId:Int,val spec:AnchorPlacement.Pixels):Action
+        data class Restore(val taskId:Int,val bounds:DexTasks.Bounds):Action
+        data class PlaceBounds(val taskId:Int,val bounds:DexTasks.Bounds):Action
+        data class Arrange(val slots:List<AnchorPlacement.Spec?>):Action
         data object Swap: Action
     }
 
@@ -29,6 +34,9 @@ internal data class AnchorWorkspace(
                 val to=runCatching { AnchorPlacement.bounds(work,action.spec) }.getOrNull() ?: return null
                 ManualZonePlan.Plan(listOf(ManualZonePlan.Move(source,to)),"ANCHOR_QUICK")
             }
+            is Action.Restore -> exact(action.taskId,action.bounds,"ANCHOR_UNDO")
+            is Action.PlaceBounds -> exact(action.taskId,action.bounds,"ANCHOR_LAST")
+            is Action.Arrange -> AnchorAutoPolicy.arrange(this,action.slots)
             Action.Swap -> {
                 // No implicit third task, parking or guessed destination. Exchange exact current bounds.
                 if(tasks.size!=2) return null
@@ -39,6 +47,11 @@ internal data class AnchorWorkspace(
                 ManualZonePlan.Plan(listOf(ManualZonePlan.Move(a,b.bounds),ManualZonePlan.Move(b,a.bounds)),"ANCHOR_SWAP")
             }
         }
+    }
+    private fun exact(id:Int,bounds:DexTasks.Bounds,reason:String):ManualZonePlan.Plan? {
+        val task=tasks.singleOrNull { it.id==id } ?: return null
+        if(!AnchorAutoPolicy.inside(bounds,work)) return null
+        return ManualZonePlan.Plan(listOf(ManualZonePlan.Move(task,bounds)),reason)
     }
 }
 

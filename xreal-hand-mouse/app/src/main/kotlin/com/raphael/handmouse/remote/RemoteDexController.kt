@@ -180,6 +180,70 @@ class RemoteDexController(
     private var windowMutationBusy = false
     // A timeout is not proof that a dispatched shell command stopped. Retain the lease on this bridge.
     private var anchorCommandLease: Any? = null
+    private val anchorHistory=AnchorUndoHistory()
+    private val anchorAuto=AnchorAutoTracker()
+    private var autoConfig=AnchorAutoStore.config(service)
+    private var autoReadBusy=false
+    private var autoEpoch=0
+    private var autoDestroyed=false
+    private val autoTick=object:Runnable {
+        override fun run() {
+            if(autoDestroyed || autoConfig.mode==AnchorAutoPolicy.Mode.OFF || selectionProvider()==null)return
+            scanAnchorAuto()
+            mainHandler.postDelayed(this,1500L)
+        }
+    }
+
+    internal fun anchorAutoConfig()=autoConfig
+    internal fun configureAnchorAuto(config:AnchorAutoPolicy.Config) {
+        if(config==autoConfig)return
+        autoConfig=config
+        AnchorAutoStore.configure(service,config)
+        resetAnchorAuto()
+        scheduleAnchorAuto()
+    }
+    private fun resetAnchorAuto() {
+        autoEpoch++
+        autoReadBusy=false
+        anchorAuto.reset()
+    }
+    private fun scheduleAnchorAuto() {
+        mainHandler.removeCallbacks(autoTick)
+        if(!autoDestroyed && autoConfig.mode!=AnchorAutoPolicy.Mode.OFF && selectionProvider()!=null)
+            mainHandler.postDelayed(autoTick,400L)
+    }
+    private fun scanAnchorAuto() {
+        if(autoReadBusy || windowOperationInProgress || anchorMenuOpen || zonePicker!=null ||
+            !panel.autoPlacementAllowed() || padPressAt!=null) return
+        val config=autoConfig
+        val token=autoEpoch
+        autoReadBusy=true
+        val accepted=readAnchorSnapshot(interactive=false) { w ->
+            if(token!=autoEpoch)return@readAnchorSnapshot
+            autoReadBusy=false
+            if(w==null || config!=autoConfig) { anchorAuto.reset();return@readAnchorSnapshot }
+            if(!panel.autoPlacementAllowed() || anchorMenuOpen || windowOperationInProgress ||
+                padPressAt!=null) return@readAnchorSnapshot
+            val observed=anchorAuto.observe(w)
+            observed.stable.forEach { AnchorAutoStore.remember(service,config.profile,w,it) }
+            // One new task per verified census. Failed/occupied placement is not retried.
+            val task=observed.candidates.firstOrNull() ?: return@readAnchorSnapshot
+            val slots=(0..1).map { AnchorPresetStore.read(service,config.profile,it) }
+            val last=AnchorAutoStore.read(service,config.profile,AnchorAutoPolicy.pkg(task),w.work)
+            val action=AnchorAutoPolicy.newTask(w,task,config,slots,last)
+            anchorAuto.consume(task,preserveMemory=last!=null)
+            if(action==null)return@readAnchorSnapshot
+            applyAnchorPlacement(w,action,quiet=true) { _,actual ->
+                if(token==autoEpoch && config==autoConfig && actual!=null) {
+                    actual.tasks.singleOrNull { it.id==task.id }?.let {
+                        AnchorAutoStore.remember(service,config.profile,actual,it)
+                    }
+                }
+            }
+        }
+        if(!accepted && token==autoEpoch){autoReadBusy=false;anchorAuto.reset()}
+    }
+    internal fun anchorUndo(w:AnchorWorkspace,id:Int)=anchorHistory.undo(w,id)
     private var windowMutationEpoch = 0
     private val fovSession = FovZoneSession()
     private class ZonePicker(
@@ -264,6 +328,7 @@ class RemoteDexController(
     internal fun setAnchorMenuOpen(open:Boolean) {
         if(anchorMenuOpen==open) return
         anchorMenuOpen=open
+        resetAnchorAuto() // never reinterpret tasks opened during manual editing as fresh launches
         if(open) {
             if(dragging) endDrag()
             recenterGeneration++
@@ -299,6 +364,8 @@ class RemoteDexController(
             dropShell()
         }
         if (selection != fovDisplay) {
+            resetAnchorAuto()
+            anchorHistory.clear()
             cancelZonePicker()
             panel.invalidateAnchorMenu()
             if (dragging) endDrag()
@@ -335,9 +402,14 @@ class RemoteDexController(
         }
         updateAirMouse()
         captionMask.refresh()
+        scheduleAnchorAuto()
     }
 
     fun destroy() {
+        autoDestroyed=true
+        mainHandler.removeCallbacks(autoTick)
+        resetAnchorAuto()
+        anchorHistory.clear()
         captionMask.stop()
         if (dragging) endDrag()
         stopSystemMouse()
@@ -354,6 +426,8 @@ class RemoteDexController(
      * window action waiting on it are forgotten, so the next ones start afresh on a new bridge.
      */
     private fun dropShell() {
+        resetAnchorAuto()
+        anchorHistory.clear()
         cancelZonePicker()
         panel.invalidateAnchorMenu()
         displayTuner.detached()
@@ -1027,6 +1101,8 @@ class RemoteDexController(
         val hardware=tuneTarget()
         if ((fovGeometry != null && fovGeometry != geometry) ||
             (fovHardwareTarget != null && fovHardwareTarget != hardware)) {
+            resetAnchorAuto()
+            anchorHistory.clear()
             cancelZonePicker()
             panel.invalidateAnchorMenu()
             // DPI, dock/cutout insets and work area can change without changing pixel dimensions.
@@ -1153,7 +1229,10 @@ class RemoteDexController(
     }
 
     /** Read-only task snapshot for the handset click picker. Never substitutes handset bounds. */
-    internal fun readAnchorWorkspace(complete: (AnchorWorkspace?) -> Unit): Boolean {
+    internal fun readAnchorWorkspace(complete: (AnchorWorkspace?) -> Unit): Boolean =
+        readAnchorSnapshot(interactive=true,complete=complete)
+
+    private fun readAnchorSnapshot(interactive:Boolean,complete:(AnchorWorkspace?)->Unit):Boolean {
         refreshFovContext()
         val s = bounds() ?: return false
         val selection = selectionProvider() ?: return false
@@ -1163,7 +1242,7 @@ class RemoteDexController(
         if (windowOperationInProgress || !isAuraDex(s)) return false
         val bridge = shellBridge()
         if (!bridge.permissionGranted) {
-            bridge.requestPermission() // only on explicit user open/retry; no background prompt
+            if(interactive) bridge.requestPermission() // never prompt from automatic scans
             return false
         }
         val epoch = windowMutationEpoch
@@ -1182,8 +1261,13 @@ class RemoteDexController(
             if (!live()) { finish(null); return@runCommandIf }
             val snapshot = DexTasks.snapshot(out)
             val tasks = ManualZonePlan.apps(snapshot, s.displayId, service.packageName)
-            if (code != 0 || !snapshot.completeFor(s.displayId) || tasks.isEmpty() ||
-                tasks.distinctBy { it.id }.size != tasks.size) {
+            val known=snapshot.tasks.filter {
+                it.displayId==s.displayId && '/' in it.component &&
+                    it.component.substringBefore('/')!=service.packageName &&
+                    it.component.substringBefore('/')!="com.android.systemui" && !DexTasks.isLauncher(it.component)
+            }
+            if (code != 0 || !snapshot.completeFor(s.displayId) || (interactive && tasks.isEmpty()) ||
+                known.distinctBy { it.id }.size != known.size || tasks.any { it !in known }) {
                 finish(null); return@runCommandIf
             }
             val preferred = top?.let { ref ->
@@ -1192,7 +1276,7 @@ class RemoteDexController(
                     it.component.substringBefore('/') == ref.packageName && DexTasks.near(it.bounds,b)
                 }?.id
             }
-            finish(AnchorWorkspace(target,work,density,tasks,preferred))
+            finish(AnchorWorkspace(target,work,density,tasks,preferred,known))
         }
         return true
     }
@@ -1200,6 +1284,7 @@ class RemoteDexController(
     /** Explicit task identity from the picker, never a newly focused/hovered app.
      * Actual bounds are returned only after the existing transaction verifies every move. */
     internal fun applyAnchorPlacement(workspace: AnchorWorkspace, action: AnchorWorkspace.Action,
+                                      quiet:Boolean=false,historyGroup:Any?=null,
                                       complete: (String, AnchorWorkspace?) -> Unit): Boolean {
         refreshFovContext()
         val s = bounds() ?: return false
@@ -1209,6 +1294,8 @@ class RemoteDexController(
         val density = fovDensity(s) ?: return false
         if (windowOperationInProgress || !isAuraDex(s) ||
             connection != workspace.target || work != workspace.work || density != workspace.density) return false
+        if(action is AnchorWorkspace.Action.Restore &&
+            anchorHistory.undo(workspace,action.taskId)!=action) return false
         val plan = workspace.plan(action) ?: return false
         val bridge = shellBridge()
         if (!bridge.permissionGranted) return false
@@ -1232,10 +1319,19 @@ class RemoteDexController(
             changed.forEach { restoreBounds.remove(s.displayId to it) }
             windowMutationBusy = false
             val actual = verified?.takeIf { message.endsWith("BOUNDS_VERIFIED") }
-                ?.let { workspace.copy(tasks=it) }
+                ?.let { verifiedTasks -> workspace.copy(tasks=verifiedTasks,
+                    observed=workspace.observed.filterNot { old -> verifiedTasks.any { it.id==old.id } }+verifiedTasks) }
+            if(actual!=null) {
+                anchorHistory.record(workspace,actual,plan,action,historyGroup)
+                // Save only verified moved tasks; never replace a remembered position with
+                // a newly launched app's unverified default rectangle.
+                plan.moves.forEach { m -> actual.tasks.singleOrNull { it.id==m.task.id }?.let {
+                    AnchorAutoStore.remember(service,autoConfig.profile,actual,it)
+                } }
+            }
             val result = if (anchorCommandLease != null) "$message · shell still pending" else message
             FovZoneUiState.update { it.copy(busy=false,message=result) }
-            Toast.makeText(service,result,Toast.LENGTH_LONG).show()
+            if(!quiet || actual==null) Toast.makeText(service,result,Toast.LENGTH_SHORT).show()
             captionMask.refresh()
             complete(result,actual)
         }

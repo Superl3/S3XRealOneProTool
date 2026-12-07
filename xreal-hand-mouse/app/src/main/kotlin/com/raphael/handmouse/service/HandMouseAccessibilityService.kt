@@ -145,7 +145,7 @@ class HandMouseAccessibilityService : AccessibilityService() {
     internal fun requestAnchorPlacement(workspace: com.raphael.handmouse.remote.AnchorWorkspace,
         action: com.raphael.handmouse.remote.AnchorWorkspace.Action,
         complete: (String, com.raphael.handmouse.remote.AnchorWorkspace?) -> Unit): Boolean =
-        ::remoteController.isInitialized && remoteController.applyAnchorPlacement(workspace, action, complete)
+        ::remoteController.isInitialized && remoteController.applyAnchorPlacement(workspace, action, complete=complete)
     internal fun requestDexTune(preset: com.raphael.handmouse.remote.DexDisplayOverrides.Preset?) {
         if (::remoteController.isInitialized) remoteController.requestDexTune(preset)
     }

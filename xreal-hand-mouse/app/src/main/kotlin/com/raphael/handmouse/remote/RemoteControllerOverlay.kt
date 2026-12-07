@@ -579,7 +579,7 @@ class RemoteControllerOverlay(
     /** Re-renders the current state now, or after the touch in progress ends. */
     private fun requestRender() {
         if (root == null) return
-        if (touchRouter.touched) {
+        if (touchRouter.touched || anchorHold!=null) {
             renderPending = true
             return
         }
@@ -596,6 +596,8 @@ class RemoteControllerOverlay(
      */
     private fun render(open: Boolean) {
         if (!Settings.canDrawOverlays(service)) return
+        endAnchorHold()
+        anchorReadout=null
         if (!open) { settingsOpen = false; closeAnchorMenu() }
         if (!open && zoneMode) {
             actions.cancelZonePicker()
@@ -840,6 +842,7 @@ class RemoteControllerOverlay(
      * rotation ([placeMaximized]); its insets follow when the window context's metrics catch up.
      */
     private fun turnInPlace(rotation: Int) {
+        if(anchorHold!=null){endAnchorHold();requestRender()}
         val frame = root as? RotatedFrame ?: return
         val turns = contentTurns()
         if (frame.quarterTurns == turns) {
@@ -1533,6 +1536,94 @@ class RemoteControllerOverlay(
     private var anchorApplying=false
     private var anchorStep=5
     private var anchorProfile:AnchorQuickPolicy.Profile?=null
+    private class HeldResize(val view:View,val taskId:Int,val axis:AnchorQuickEditor.Axis,
+                             val direction:Int,val initial:AnchorPlacement.Pixels,val at:Long,
+                             val x:Float,val y:Float,val pointer:Int) {
+        var started=false
+    }
+    private var anchorHold:HeldResize?=null
+    private var anchorReadout:TextView?=null
+    private val anchorHoldTick=object:Runnable {
+        override fun run() {
+            val h=anchorHold ?: return
+            if(!anchorMode || !expanded || !orientationTracker.screenOn || !h.view.isAttachedToWindow ||
+                anchorSelected!=h.taskId || anchorPage!=WindowEditorPage.SIZE) {
+                endAnchorHold();requestRender();return
+            }
+            val elapsed=SystemClock.uptimeMillis()-h.at
+            if(elapsed>=AnchorHoldResize.DELAY_MS) {
+                h.started=true
+                val w=anchorWorkspace
+                if(!anchorBusy && w!=null) {
+                    val task=w.tasks.singleOrNull { it.id==h.taskId }
+                    val next=runCatching { AnchorHoldResize.target(w.work,h.initial,h.axis,h.direction,elapsed) }.getOrNull()
+                    if(task==null || next==null) {endAnchorHold();requestRender();return}
+                    val target=AnchorPlacement.bounds(w.work,next)
+                    if(!DexTasks.near(task.bounds,target)) submitAnchor(AnchorWorkspace.Action.PlacePixels(h.taskId,next),h)
+                }
+            }
+            if(anchorHold===h) mainHandler.postDelayed(this,AnchorHoldResize.TICK_MS)
+        }
+    }
+    private fun endAnchorHold() {
+        anchorHold?.view?.alpha=1f
+        anchorHold=null
+        mainHandler.removeCallbacks(anchorHoldTick)
+    }
+    internal fun autoPlacementAllowed()=displayActive && orientationTracker.screenOn &&
+        !appInFront && !settingsOpen && !anchorMode && !zoneMode && !touchRouter.touched &&
+        Settings.canDrawOverlays(service)
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun resizeKey(title:String,w:AnchorWorkspace,id:Int,edit:AnchorPlacement.Pixels,
+                          axis:AnchorQuickEditor.Axis,direction:Int):View=textButton(title).apply {
+        textSize=15f; isFocusable=true
+        contentDescription=title+anchorText(" · 길게 누르면 가속"," · hold to accelerate")
+        background=rounded(Color.rgb(48,52,59),8f)
+        isEnabled=!anchorBusy
+        alpha=if(isEnabled) 1f else .45f
+        val slop=ViewConfiguration.get(context).scaledTouchSlop
+        fun click() {
+            if(anchorMode && !anchorBusy && anchorWorkspace===w && anchorSelected==id)
+                submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorQuickEditor.resize(w.work,edit,axis,direction,anchorStep)))
+        }
+        setOnClickListener { click() }
+        setOnTouchListener { v,event ->
+            when(event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if(!anchorMode || anchorBusy || anchorWorkspace!==w || anchorHold!=null) return@setOnTouchListener true
+                    anchorHold=HeldResize(v,id,axis,direction,edit,event.eventTime,event.x,event.y,event.getPointerId(0))
+                    v.alpha=PRESSED_ALPHA
+                    mainHandler.postDelayed(anchorHoldTick,AnchorHoldResize.DELAY_MS)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val h=anchorHold
+                    if(h?.view===v && (event.pointerCount!=1 || kotlin.math.abs(event.x-h.x)>slop ||
+                        kotlin.math.abs(event.y-h.y)>slop)) {
+                        endAnchorHold();requestRender()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    val h=anchorHold
+                    if(h?.view===v) {
+                        val tap=!h.started && event.getPointerId(event.actionIndex)==h.pointer &&
+                            event.eventTime-h.at<AnchorHoldResize.DELAY_MS
+                        endAnchorHold()
+                        if(tap)click()
+                        requestRender()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN -> {
+                    if(anchorHold?.view===v){endAnchorHold();requestRender()}
+                }
+            }
+            true
+        }
+        addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View)=Unit
+            override fun onViewDetachedFromWindow(v:View) { if(anchorHold?.view===v)endAnchorHold() }
+        })
+    }
     private var anchorBusy=false
     private var anchorToken=0
     private var anchorWorkspace:AnchorWorkspace?=null
@@ -1542,6 +1633,8 @@ class RemoteControllerOverlay(
     private fun anchorText(ko:String,en:String)=if(context.resources.configuration.locales[0].language=="ko") ko else en
 
     private fun closeAnchorMenu() {
+        endAnchorHold()
+        anchorReadout=null
         if(!anchorMode) return
         anchorToken++
         anchorMode=false
@@ -1568,6 +1661,7 @@ class RemoteControllerOverlay(
         anchorMode=true
         anchorPage=WindowEditorPage.PLACE
         anchorApplying=false
+        if(anchorProfile==null) anchorProfile=controller.anchorAutoConfig().profile
         controller.setAnchorMenuOpen(true)
         return refreshAnchorMenu()
     }
@@ -1617,22 +1711,30 @@ class RemoteControllerOverlay(
         }
     }
 
-    private fun submitAnchor(action:AnchorWorkspace.Action) {
+    private fun submitAnchor(action:AnchorWorkspace.Action,group:HeldResize?=null) {
         val w=anchorWorkspace ?: return
         val controller=anchorController ?: return
-        if(!anchorMode || anchorBusy || w.plan(action)==null) return
+        if(!anchorMode || anchorBusy || w.plan(action)==null || (anchorHold!=null && anchorHold!==group)) return
         anchorBusy=true
         anchorApplying=true
         anchorMessage=anchorText("적용 확인 중","Verifying window")
         val token=anchorToken
-        val accepted=controller.applyAnchorPlacement(w,action) { message,actual ->
+        val accepted=controller.applyAnchorPlacement(w,action,quiet=group!=null,historyGroup=group) { message,actual ->
             if(!anchorMode || token!=anchorToken) return@applyAnchorPlacement
             anchorBusy=false
             anchorApplying=false
             anchorWorkspace=actual
             if(actual!=null && action is AnchorWorkspace.Action.PlacePixels)
                 anchorMemory.remember(actual,action.taskId,action.spec)
-            if(action==AnchorWorkspace.Action.Swap) anchorMemory.clear()
+            if(action==AnchorWorkspace.Action.Swap || action is AnchorWorkspace.Action.Restore ||
+                action is AnchorWorkspace.Action.Arrange || action is AnchorWorkspace.Action.PlaceBounds) anchorMemory.clear()
+            if(actual==null) endAnchorHold()
+            else if(group!=null && anchorHold===group) {
+                val t=actual.tasks.singleOrNull { it.id==group.taskId }
+                anchorReadout?.text=t?.let { "${it.bounds.width}×${it.bounds.height} · "+
+                    anchorText("폭 ","W ")+((100L*it.bounds.width+actual.work.width/2)/actual.work.width)+"%" }
+                    ?: anchorText("다시 읽기","Retry")
+            }
             anchorMessage=if(actual==null) anchorText("실패 · 다시 읽기","Failed · retry")
                 else if(action is AnchorWorkspace.Action.PlacePixels && action.spec.anchor!=AnchorPlacement.Anchor.FULL &&
                     action.spec.aspect!=AnchorPlacement.Aspect.FREE &&
@@ -1642,6 +1744,7 @@ class RemoteControllerOverlay(
             requestRender()
         }
         if(!accepted) {
+            endAnchorHold()
             anchorBusy=false; anchorApplying=false; anchorWorkspace=null
             anchorMessage=anchorText("대상 변경 · 다시 읽기","Target changed · retry")
         }
@@ -1662,6 +1765,7 @@ class RemoteControllerOverlay(
                 .getOrDefault(pkg.substringAfterLast('.'))
         }
         addView(TextView(context).apply {
+            anchorReadout=this
             text=if(task!=null && w!=null)
                 "${label(task)} · ${task.bounds.width}×${task.bounds.height} · ${edit?.aspect?.label ?: "?"} · "+
                     anchorText("폭 ","W ")+((100L*task.bounds.width+w.work.width/2)/w.work.width)+"%"
@@ -1686,7 +1790,7 @@ class RemoteControllerOverlay(
                 background=rounded(if(active) Color.rgb(43,116,87) else Color.rgb(48,52,59),8f)
                 isEnabled=enabled && !anchorBusy
                 alpha=if(isEnabled) 1f else .45f
-                releaseAction(this,title,{ if(anchorMode && !anchorBusy && anchorWorkspace===w) {
+                releaseAction(this,title,{ if(anchorMode && !anchorBusy && anchorHold==null && anchorWorkspace===w) {
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     run()
                 } })
@@ -1743,6 +1847,31 @@ class RemoteControllerOverlay(
                     }
                 }
             }.toTypedArray())
+            val controller=anchorController
+            val config=controller?.anchorAutoConfig() ?: AnchorAutoPolicy.Config()
+            rows.addView(TextView(context).apply {
+                text=anchorText("자동 배치 · ","Auto placement · ")+config.profile.name
+                textSize=12f; gravity=Gravity.CENTER;setTextColor(Color.LTGRAY)
+            },LinearLayout.LayoutParams(-1,dp(28)))
+            line(*AnchorAutoPolicy.Mode.entries.map { mode ->
+                val name=when(mode) {
+                    AnchorAutoPolicy.Mode.OFF -> anchorText("끔","Off")
+                    AnchorAutoPolicy.Mode.LAST -> anchorText("마지막 위치","Last")
+                    AnchorAutoPolicy.Mode.SLOTS -> anchorText("A/B 자동","Auto A/B")
+                }
+                key(name,active=config.mode==mode && config.profile==profile,enabled=profile!=null) {
+                    if(profile!=null) {
+                        controller?.configureAnchorAuto(AnchorAutoPolicy.Config(mode,profile))
+                        anchorMessage=anchorText("새 창부터 적용","Applies to new windows")
+                        requestRender()
+                    }
+                }
+            }.toTypedArray())
+            val slots=(0..1).map { slot -> profile?.let { AnchorPresetStore.read(context,it,slot) } }
+            val arrange=AnchorWorkspace.Action.Arrange(slots)
+            line(key(anchorText("현재 창 A/B 배치","Arrange current A/B"),enabled=w.plan(arrange)!=null) {
+                submitAnchor(arrange)
+            })
             line(key(anchorText("상세 설정","Details")) {
                 closeAnchorMenu(); requestRender(); actions.openAnchorPlacement()
             })
@@ -1772,14 +1901,18 @@ class RemoteControllerOverlay(
             },key(anchorText("교환","Swap"),enabled=w.plan(AnchorWorkspace.Action.Swap)!=null) {
                 submitAnchor(AnchorWorkspace.Action.Swap)
             })
+            val undo=anchorController?.anchorUndo(w,id)
+            line(key(anchorText("이전 위치 복원","Restore previous"),enabled=undo!=null) {
+                if(undo!=null)submitAnchor(undo)
+            })
         } else {
             line(*AnchorPlacement.Aspect.entries.map { ratio ->
                 key(if(ratio==AnchorPlacement.Aspect.FREE) anchorText("자유","Free") else ratio.label,
                     active=edit.aspect==ratio) { place(AnchorQuickEditor.aspect(edit,ratio)) }
             }.toTypedArray())
             fun sizeLine(axis:AnchorQuickEditor.Axis,minus:String,plus:String,enabled:Boolean=true) {
-                val less=key(minus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,-1,anchorStep)) }
-                val more=key(plus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,1,anchorStep)) }
+                val less=resizeKey(minus,w,id,edit,axis,-1).apply { isEnabled=isEnabled && enabled }
+                val more=resizeKey(plus,w,id,edit,axis,1).apply { isEnabled=isEnabled && enabled }
                 if(axis==AnchorQuickEditor.Axis.BOTH)
                     line(less,key("$anchorStep%",anchorText("작업영역 폭 기준 1% / 5%","Step 1% / 5% of work-area width")) {
                         anchorStep=if(anchorStep==5) 1 else 5; requestRender()
@@ -1787,6 +1920,10 @@ class RemoteControllerOverlay(
                 else line(less,more)
             }
             sizeLine(AnchorQuickEditor.Axis.BOTH,anchorText("축소 −","Smaller −"),anchorText("확대 +","Larger +"))
+            rows.addView(TextView(context).apply {
+                text=anchorText("탭: 한 단계 · 길게: 가속","Tap: one step · Hold: accelerate")
+                textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.LTGRAY)
+            },LinearLayout.LayoutParams(-1,dp(28)))
             if(edit.aspect==AnchorPlacement.Aspect.FREE) {
                 sizeLine(AnchorQuickEditor.Axis.WIDTH,anchorText("너비 −","Width −"),anchorText("너비 +","Width +"))
                 sizeLine(AnchorQuickEditor.Axis.HEIGHT,anchorText("높이 −","Height −"),anchorText("높이 +","Height +"))
