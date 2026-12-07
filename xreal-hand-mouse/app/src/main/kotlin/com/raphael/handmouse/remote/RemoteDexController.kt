@@ -195,13 +195,14 @@ class RemoteDexController(
     private var zonePicker: ZonePicker? = null
     private var fovDisplay: DisplaySelection? = null
     private var fovGeometry: Pair<DexTasks.Bounds,Int>? = null
+    private var fovHardwareTarget: DexDisplayTuner.Target? = null
     private val captionMask = CaptionMaskController(service,cursor,
         selection={ readabilityContext()?.first },busy={ windowOperationInProgress },
         bridge=::shellBridge,getLayers=windows::fovLayers,getBlockers=windows::captionMaskBlockers)
     internal fun refreshCaptionMask() = captionMask.refresh()
     private val displayTuner = DexDisplayTuner(service,
         target=::tuneTarget,bridge=::shellBridge,
-        otherBusy={ windowMutationBusy || windowActionPending || dragging },
+        otherBusy={ windowMutationBusy || windowActionPending || dragging || com.raphael.handmouse.aura.AuraHardwareGate.displayBusy.get() },
         modeInfo=::tuneModeInfo,onChanged={ refreshFovContext(); captionMask.refresh() })
     private fun tuneTarget(): DexDisplayTuner.Target? {
         val s=bounds() ?: return null
@@ -209,7 +210,10 @@ class RemoteDexController(
         val usb=service.getSystemService(android.hardware.usb.UsbManager::class.java)
         val device=usb.deviceList.values.singleOrNull { it.vendorId==0x3318 && it.productId==0x043a } ?: return null
         val d=displayManager.getDisplay(s.displayId) ?: return null
-        return DexDisplayTuner.Target(s.displayId,device.deviceId,d.name)
+        val state=com.raphael.handmouse.aura.AuraConnectionManager.get(service).refresh()
+        if(!state.attached) return null
+        return DexDisplayTuner.Target(s.displayId,device.deviceId,d.name,state.generation,d.mode.modeId,
+            com.raphael.handmouse.aura.AuraHardwareGate.modeEpoch.get())
     }
     private fun tuneModeInfo(): String {
         val d=bounds()?.let { displayManager.getDisplay(it.displayId) } ?: return "물리 모드 확인 불가"
@@ -964,7 +968,7 @@ class RemoteDexController(
     }.getOrDefault(false)
 
     internal val windowOperationInProgress: Boolean
-        get() = windowMutationBusy || windowActionPending || dragging || displayTuner.busy
+        get() = windowMutationBusy || windowActionPending || dragging || displayTuner.busy || com.raphael.handmouse.aura.AuraHardwareGate.displayBusy.get()
 
     internal fun readabilityContext(): Pair<DisplaySelection,DexTasks.Bounds>? {
         val selection = selectionProvider() ?: return null
@@ -985,7 +989,9 @@ class RemoteDexController(
         val work = s?.takeIf(::isAuraDex)?.let(::fovWorkArea)
         val density = s?.takeIf(::isAuraDex)?.let(::fovDensity)
         val geometry = if (work != null && density != null) work to density else null
-        if (fovGeometry != null && fovGeometry != geometry) {
+        val hardware=tuneTarget()
+        if ((fovGeometry != null && fovGeometry != geometry) ||
+            (fovHardwareTarget != null && fovHardwareTarget != hardware)) {
             cancelZonePicker()
             // DPI, dock/cutout insets and work area can change without changing pixel dimensions.
             // Old task bounds/caption measurements cannot be restored into those new coordinates.
@@ -1003,6 +1009,7 @@ class RemoteDexController(
                 message=service.getString(R.string.dex_geometry_changed)) }
         }
         fovGeometry = geometry
+        fovHardwareTarget = hardware
         val minimum = density?.let { FovZonePrefs.minimum(service,it) } ?: FovZones.Minimum()
         if (work != null && work.width >= 20 && work.height >= 20) {
             ManualZonePlan.layout(work, FovZonePrefs.read(service), FovZonePrefs.manualCount(service), minimum)
@@ -1037,6 +1044,7 @@ class RemoteDexController(
     }
 
     internal fun applyFovZones(restore: Boolean): Boolean {
+        refreshFovContext()
         val s = bounds() ?: return rejectFov("FOV: 외부 화면 없음")
         if (!isAuraDex(s)) return rejectFov("FOV: Aura 물리 DeX 화면 확인 불가")
         if (windowOperationInProgress)
@@ -1108,6 +1116,61 @@ class RemoteDexController(
         return true
     }
 
+    /** Single-window anchor placement reuses the verified manual transaction, never tiles other apps. */
+    internal fun applyAnchorPlacement(spec: AnchorPlacement.Spec): Boolean {
+        refreshFovContext()
+        val s=bounds() ?: return false
+        val selection=selectionProvider() ?: return false
+        val connection=tuneTarget() ?: return false
+        if (windowOperationInProgress || !isAuraDex(s)) return false
+        val bridge=shellBridge()
+        if (!bridge.permissionGranted) return false
+        val work=fovWorkArea(s) ?: return false
+        val density=fovDensity(s) ?: return false
+        val destination=runCatching { AnchorPlacement.bounds(work,spec) }.getOrNull() ?: return false
+        val target=windows.topAppRef(s) ?: return false
+        if (fovDisplay!=selection || fovGeometry!=(work to density)) {
+            fovSession.clear(); restoreBounds.clear()
+            fovDisplay=selection; fovGeometry=work to density
+        }
+        captionMask.clear()
+        cursor.setWindowReadability(emptyList(),0f,false)
+        windowMutationBusy=true
+        val epoch=++windowMutationEpoch
+        fun live()=windowMutationBusy && windowMutationEpoch==epoch &&
+            selectionProvider()==selection && tuneTarget()==connection &&
+            bridge.permissionGranted && fovWorkArea(s)==work && fovDensity(s)==density
+        fun finish(message:String, changed:Set<Int> = emptySet()) {
+            if(windowMutationEpoch!=epoch) return
+            changed.forEach { restoreBounds.remove(s.displayId to it) }
+            windowMutationBusy=false
+            FovZoneUiState.update { it.copy(busy=false,message=message) }
+            Toast.makeText(service,message,Toast.LENGTH_LONG).show()
+            captionMask.refresh()
+        }
+        FovZoneUiState.update { it.copy(busy=true,message="ANCHOR_READING") }
+        mainHandler.postDelayed({
+            if(windowMutationEpoch==epoch && windowMutationBusy) finish("ANCHOR_TIMEOUT: verify window position")
+        },55_000L)
+        bridge.runCommandIf(DexTasks.LIST_COMMAND,::live) result@{ code,out ->
+            if(!live()) { finish("ANCHOR_CANCELLED"); return@result }
+            val snap=DexTasks.snapshot(out)
+            val tasks=ManualZonePlan.apps(snap,s.displayId,service.packageName)
+            val current=windows.currentRef(s,target)
+            val b=target.bounds.let { DexTasks.Bounds(it.left,it.top,it.right,it.bottom) }
+            val source=if(code==0 && snap.completeFor(s.displayId) && tasks.distinctBy { it.id }.size==tasks.size &&
+                current!=null && current.packageName==target.packageName && current.bounds==target.bounds)
+                DexTasks.selectWindowTask(tasks,s.displayId,null,null,b,target.packageName) else null
+            if(source==null) { finish("ANCHOR_TARGET_UNVERIFIED"); return@result }
+            val plan=ManualZonePlan.Plan(listOf(ManualZonePlan.Move(source,destination)),"ANCHOR")
+            ManualZoneTransaction(s.displayId,service.packageName,tasks,plan,fovSession,
+                command={ args,cb -> bridge.runCommandIf(args,::live,cb) },
+                live=::live,later={ ms,action -> mainHandler.postDelayed({ action() },ms) },
+                log={ android.util.Log.i("DexAnchor",it) },complete=::finish).run()
+        }
+        return true
+    }
+
     private fun zoneLive(z: ZonePicker): Boolean {
         val s=bounds() ?: return false
         return zonePicker===z && windowMutationBusy && windowMutationEpoch==z.epoch &&
@@ -1144,6 +1207,7 @@ class RemoteDexController(
     }
 
     override fun beginZonePicker(preview: (RemoteZonePreview)->Unit, closed: ()->Unit): Boolean {
+        refreshFovContext()
         if(zonePicker!=null) return false
         val s=bounds() ?: return rejectFov(service.getString(R.string.zone_unavailable))
         val selection=selectionProvider() ?: return rejectFov(service.getString(R.string.zone_unavailable))

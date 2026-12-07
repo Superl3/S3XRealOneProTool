@@ -11,21 +11,28 @@ import java.nio.ByteBuffer
 internal object AuraControlWire {
     const val PORT = 52999
     const val MAX_BODY = 512 * 1024
-    enum class Command(val id: Int, val mutation: Boolean) {
+    enum class Command(val id: Int, val mutation: Boolean, val hardware: Boolean = false, val booleanSetter: Boolean = false) {
         VERSION(0x271d, false), FACTORY_CALIBRATION(0x271f, false), SPATIAL_ANCHOR_STATE(10404, false),
         RGB_STATE(0x2784, false), RGB_CONFIG(0x2803, false),
-        RGB_START(0x2781, true), RGB_STOP(0x2782, true)
+        RGB_START(0x2781, true), RGB_STOP(0x2782, true),
+        STEREO_STATE(10273,false,true), STEREO_SET(10274,true,true,true),
+        ULTRAWIDE_STATE(10277,false,true), ULTRAWIDE_SET(10278,true,true,true),
+        SPATIAL_ANCHOR_SET(10405,true,true,true)
     }
     data class Reply(val status: Int?, val number: Int?, val text: String?) {
         val accepted: Boolean get() = (status == null || status == 0) && number == null && text == null
     }
     data class Frame(val command: Int, val payload: ByteArray)
 
-    fun request(command: Command, transaction: Int): ByteArray {
+    fun request(command: Command, transaction: Int, enabled: Boolean? = null): ByteArray {
         require(transaction > 0)
-        return ByteBuffer.allocate(12).putShort(command.id.toShort()).putInt(6)
-            .putInt(transaction or Int.MIN_VALUE).put(if (command.mutation) 0x1a.toByte() else 0x18.toByte())
-            .put(0.toByte()).array()
+        require(command.booleanSetter == (enabled != null))
+        // Preserve the already tested camera/version wire format. New display RPCs use
+        // the documented protobuf field 3 message, with boolean field 1 when enabled.
+        val payload = if (enabled == true) byteArrayOf(0x1a,2,8,1)
+            else byteArrayOf(if(command.mutation || command.hardware) 0x1a else 0x18,0)
+        return ByteBuffer.allocate(10+payload.size).putShort(command.id.toShort()).putInt(4+payload.size)
+            .putInt(transaction or Int.MIN_VALUE).put(payload).array()
     }
 
     private fun readExact(input: InputStream, size: Int, deadline: Long): ByteArray {
@@ -41,10 +48,10 @@ internal object AuraControlWire {
     }
 
     fun exchange(input: InputStream, output: OutputStream, command: Command, transaction: Int,
-                 timeoutMs: Long = 2500, event: (Int, Int) -> Unit = { _, _ -> }): ByteArray {
+                 timeoutMs: Long = 2500, enabled: Boolean? = null, event: (Int, Int) -> Unit = { _, _ -> }): ByteArray {
         require(timeoutMs in 1..10_000)
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        output.write(request(command, transaction))
+        output.write(request(command, transaction, enabled))
         output.flush()
         repeat(128) {
             val h = ByteBuffer.wrap(readExact(input, 6, deadline))

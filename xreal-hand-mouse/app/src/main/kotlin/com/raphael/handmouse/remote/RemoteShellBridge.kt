@@ -249,6 +249,7 @@ class RemoteShellBridge(
     }
 
     private val binderDead = Shizuku.OnBinderDeadListener {
+        com.raphael.handmouse.aura.AuraDiagnostics.event(context,com.raphael.handmouse.aura.AuraDiagnostics.Event.SHIZUKU_BINDER_LOST)
         remote = null
         bindRequested = false
         mainHandler.removeCallbacks(bindTimeout)

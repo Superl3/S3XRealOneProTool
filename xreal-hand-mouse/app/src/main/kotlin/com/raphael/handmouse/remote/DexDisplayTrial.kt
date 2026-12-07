@@ -14,7 +14,8 @@ internal class DexDisplayTrial(
     private val publish: (Status) -> Unit,
     private val changed: () -> Unit,
 ) {
-    data class Target(val id: Int, val usbDeviceId: Int, val name: String)
+    data class Target(val id: Int, val usbDeviceId: Int, val name: String,
+                      val usbGeneration: Long = 0, val physicalModeId: Int = 0, val hardwareEpoch: Long = 0)
     data class Trial(val target: Target, val preset: DexDisplayOverrides.Preset,
                      val before: DexDisplayOverrides.Snapshot)
     enum class Message {

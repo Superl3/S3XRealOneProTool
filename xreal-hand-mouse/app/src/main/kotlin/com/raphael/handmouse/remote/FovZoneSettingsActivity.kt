@@ -86,7 +86,16 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         body.addView(zoneSection)
         body.addView(tuningSection)
         fun text(id: Int, size: Float = 14f) = TextView(this).apply { setText(id); textSize = size }
-        zoneSection.addView(text(R.string.remote_action_zones, 23f))
+        zoneSection.addView(Button(this).apply {
+            setText(R.string.anchor_title)
+            setOnClickListener {
+                AnchorPlacementDialog.show(this@FovZoneSettingsActivity) { spec ->
+                    if (HandMouseAccessibilityService.instance?.requestAnchorPlacement(spec) != true)
+                        Toast.makeText(this@FovZoneSettingsActivity,R.string.anchor_failed,Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        zoneSection.addView(text(R.string.anchor_legacy, 23f))
         preview = ZoneLayoutPreview(this) { next, commit ->
             draft = next
             if (commit) applyDraft() else refreshPreview()
@@ -155,6 +164,13 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         zoneSection.addView(status)
         tuningSection.addView(text(R.string.fov_tuning_title, 23f))
         tuningSection.addView(text(R.string.fov_tuning_guide))
+        tuningSection.addView(Button(this).apply {
+            text="Aura hardware / IMU / diagnostics"
+            setOnClickListener {
+                if(!DexTuneUiState.value.busy && !DexTuneUiState.value.confirming && !FovZoneUiState.value.busy)
+                    startActivity(Intent(this@FovZoneSettingsActivity,com.raphael.handmouse.aura.AuraHardwareActivity::class.java))
+            }
+        })
         tuningSection.addView(Button(this).apply {
             setText(R.string.remote_action_zones)
             setOnClickListener { showSection(tuning = false) }

@@ -1564,7 +1564,7 @@ class RemoteControllerOverlay(
         return railButton(R.drawable.ic_remote_zone,
             context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
             context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
-            { toggleZonePicker() }, hold = arrange).apply {
+            { if (zoneMode) toggleZonePicker() else actions.openFovZoneSettings() }, hold = arrange).apply {
             if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
             isEnabled=!zoneMoving
         }
