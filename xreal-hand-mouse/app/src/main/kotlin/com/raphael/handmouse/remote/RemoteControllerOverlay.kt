@@ -1618,7 +1618,12 @@ class RemoteControllerOverlay(
             if(actual!=null && action is AnchorWorkspace.Action.PlacePixels)
                 anchorMemory.remember(actual,action.taskId,action.spec)
             if(action==AnchorWorkspace.Action.Swap) anchorMemory.clear()
-            anchorMessage=if(actual==null) anchorText("실패 · 다시 조회 필요","Failed · reopen to read") else ""
+            anchorMessage=if(actual==null) anchorText("실패 · 다시 조회 필요","Failed · reopen to read")
+                else if(action is AnchorWorkspace.Action.PlacePixels && action.spec.anchor!=AnchorPlacement.Anchor.FULL &&
+                    action.spec.aspect!=AnchorPlacement.Aspect.FREE &&
+                    action.spec.width.toLong()*action.spec.aspect.h>actual.work.height.toLong()*action.spec.aspect.w)
+                    anchorText("높이 한계 · 가능한 최대 폭 적용","Height limit · width fitted")
+                else ""
             requestRender()
         }
         if(!accepted) {
@@ -1643,7 +1648,8 @@ class RemoteControllerOverlay(
         }
         addView(TextView(context).apply {
             text=if(anchorMessage.isNotEmpty()) anchorMessage else if(task!=null)
-                "${label(task)} · ${task.bounds.width}×${task.bounds.height} · ${edit?.aspect?.label ?: "?"}"
+                "${label(task)} · ${task.bounds.width}×${task.bounds.height} · ${edit?.aspect?.label ?: "?"} · "+
+                    anchorText("폭 ","W ")+((100L*task.bounds.width+w!!.work.width/2)/w.work.width)+"%"
                 else anchorText("창 선택","Select window")
             textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.WHITE)
             maxLines=2; ellipsize=TextUtils.TruncateAt.END
@@ -1749,7 +1755,7 @@ class RemoteControllerOverlay(
                 val less=key(minus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,-1,anchorStep)) }
                 val more=key(plus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,1,anchorStep)) }
                 if(axis==AnchorQuickEditor.Axis.BOTH)
-                    line(less,key("$anchorStep%",anchorText("조절 간격 1% / 5%","Step 1% / 5%")) {
+                    line(less,key("$anchorStep%",anchorText("작업영역 폭 기준 1% / 5%","Step 1% / 5% of work-area width")) {
                         anchorStep=if(anchorStep==5) 1 else 5; requestRender()
                     },more)
                 else line(less,more)

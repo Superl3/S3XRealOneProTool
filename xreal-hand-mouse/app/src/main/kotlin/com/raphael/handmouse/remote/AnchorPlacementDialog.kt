@@ -54,7 +54,8 @@ internal object AnchorPlacementDialog {
         val aspects=mutableMapOf<AnchorPlacement.Aspect,Button>()
         val applyButton=Button(context).apply { text=tr("선택 창에 적용","Apply to selected window"); minHeight=dp(48) }
         val swapButton=Button(context).apply { text=tr("두 창 위치 교환","Swap two windows"); minHeight=dp(48) }
-        val sizeButtons=mutableListOf<Button>()
+        val widthButtons=mutableListOf<Button>()
+        val heightButtons=mutableListOf<Button>()
         fun row()=LinearLayout(context).apply { orientation=LinearLayout.HORIZONTAL; body.addView(this) }
         fun button(row:LinearLayout,label:String,action:()->Unit):Button=Button(context).apply {
             text=label; minHeight=dp(48)
@@ -70,10 +71,16 @@ internal object AnchorPlacementDialog {
             profileButtons.forEach { (id,b) -> mark(b,id==profile); b.isEnabled=!busy }
             slotButtons.forEach { (id,b) -> mark(b,id==slot); b.isEnabled=!busy }
             anchors.forEach { (id,b) -> mark(b,id==spec.anchor); b.isEnabled=!busy }
-            width.text=context.getString(R.string.anchor_width,spec.widthPercent)
-            height.text=context.getString(R.string.anchor_height,spec.heightPercent)
+            val locked=spec.aspect!=AnchorPlacement.Aspect.FREE
+            val actualWidthPercent=if(w!=null && proposed!=null) (100L*proposed.width+w.work.width/2)/w.work.width else null
+            width.text=context.getString(R.string.anchor_width,spec.widthPercent)+
+                if(locked && actualWidthPercent!=null) tr(" · 실제 폭 "," · fitted width ")+actualWidthPercent+"%" else ""
+            height.text=if(locked) tr("높이: 비율에 맞춰 자동 조정","Height: automatic with ratio")+
+                if(spec.legacyBox) tr(" · 기존 프리셋 유지"," · legacy preset preserved") else ""
+                else context.getString(R.string.anchor_height,spec.heightPercent)
             val adjustable=!busy && spec.anchor!=AnchorPlacement.Anchor.FULL
-            sizeButtons.forEach { it.isEnabled=adjustable }
+            widthButtons.forEach { it.isEnabled=adjustable }
+            heightButtons.forEach { it.isEnabled=adjustable && !locked }
             aspects.forEach { (id,b) -> mark(b,id==spec.aspect); b.isEnabled=adjustable }
             applyButton.isEnabled=!busy && task!=null && proposed!=null
             swapButton.isEnabled=!busy && w?.plan(AnchorWorkspace.Action.Swap)!=null
@@ -115,18 +122,23 @@ internal object AnchorPlacementDialog {
         }
         fun sizeControl(caption:TextView, isWidth:Boolean) {
             body.addView(caption)
+            val controls=if(isWidth) widthButtons else heightButtons
             val line=row()
             listOf(-5,-1,1,5).forEach { delta ->
-                sizeButtons+=button(line,if(delta>0) "+$delta" else "$delta") {
-                    spec=if(isWidth) spec.copy(widthPercent=AnchorQuickPolicy.step(spec.widthPercent,delta))
-                         else spec.copy(heightPercent=AnchorQuickPolicy.step(spec.heightPercent,delta))
+                controls+=button(line,if(delta>0) "+$delta" else "$delta") {
+                    // A relative click starts from fitted width, not an out-of-range request.
+                    val base=if(isWidth && spec.aspect!=AnchorPlacement.Aspect.FREE)
+                        AnchorPlacement.editBasis(initial.work,spec) else spec.copy(legacyBox=false)
+                    spec=if(isWidth) base.copy(widthPercent=AnchorQuickPolicy.step(base.widthPercent,delta))
+                         else base.copy(heightPercent=AnchorQuickPolicy.step(base.heightPercent,delta))
                     refresh()
                 }
             }
             val common=row()
-            listOf(25,50,75,100).forEach { value ->
-                sizeButtons+=button(common,"$value%") {
-                    spec=if(isWidth) spec.copy(widthPercent=value) else spec.copy(heightPercent=value)
+            listOf(10,25,50,75,100).forEach { value ->
+                controls+=button(common,"$value%") {
+                    spec=if(isWidth) spec.copy(widthPercent=value,legacyBox=false)
+                         else spec.copy(heightPercent=value,legacyBox=false)
                     refresh()
                 }
             }
@@ -136,7 +148,9 @@ internal object AnchorPlacementDialog {
         val ratioRow=row()
         AnchorPlacement.Aspect.entries.forEach { ratio ->
             aspects[ratio]=button(ratioRow,if(ratio==AnchorPlacement.Aspect.FREE) tr("자유","Free") else ratio.label) {
-                spec=spec.copy(aspect=ratio); refresh()
+                if(spec.aspect!=ratio)
+                    spec=AnchorPlacement.editBasis(initial.work,spec).copy(aspect=ratio,legacyBox=false)
+                refresh()
             }
         }
         val save=Button(context).apply {

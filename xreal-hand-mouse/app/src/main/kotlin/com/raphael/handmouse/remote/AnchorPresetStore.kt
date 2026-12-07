@@ -18,7 +18,8 @@ internal object AnchorPresetStore {
             val h=prefs.getInt(prefix+"height",0)
             val ratio=AnchorPlacement.Aspect.stored(prefs.getString(prefix+"ratio",null),
                 prefs.getBoolean(prefix+"aspect",true))
-            AnchorPlacement.Spec(anchor,w,h,ratio)
+            AnchorPlacement.Spec(anchor,w,h,ratio,
+                legacyBox=ratio!=AnchorPlacement.Aspect.FREE && !prefs.getBoolean(prefix+"widthBasis",false))
         }.getOrNull()
     }
     fun write(context:Context,profile:AnchorQuickPolicy.Profile,slot:Int,spec:AnchorPlacement.Spec) {
@@ -26,6 +27,7 @@ internal object AnchorPresetStore {
         context.getSharedPreferences("dex_anchor_placement",Context.MODE_PRIVATE).edit()
             .putString("$key.anchor",spec.anchor.name)
             .putInt("$key.width",spec.widthPercent).putInt("$key.height",spec.heightPercent)
-            .putString("$key.ratio",spec.aspect.name).putBoolean("$key.aspect",spec.wide16x9).apply()
+            .putString("$key.ratio",spec.aspect.name).putBoolean("$key.aspect",spec.wide16x9)
+            .putBoolean("$key.widthBasis",!spec.legacyBox).apply()
     }
 }

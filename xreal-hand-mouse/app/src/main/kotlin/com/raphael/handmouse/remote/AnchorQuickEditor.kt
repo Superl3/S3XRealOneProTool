@@ -25,8 +25,8 @@ internal object AnchorQuickEditor {
             percent(current.height,work.height),current.aspect)
     }
 
-    /** One or five percent of work area per click; locked aspect scales about the anchor.
-     * No invented app minimum. Actual Android clamp is read back. */
+    /** A locked ratio uses the same work-area WIDTH step for landscape and portrait.
+     * Derived height is clamped only by the real workspace; no ratio-specific step scale. */
     fun resize(work:DexTasks.Bounds,current:Pixels,axis:Axis,direction:Int,stepPercent:Int=5):Pixels {
         require(direction==1 || direction==-1)
         require(stepPercent==1 || stepPercent==5)
@@ -34,10 +34,11 @@ internal object AnchorQuickEditor {
         val anchor=if(current.anchor==Anchor.FULL) Anchor.CENTER else current.anchor
         val ratio=current.aspect
         if(ratio!=Aspect.FREE) {
-            val maxUnits=minOf(work.width/ratio.w,work.height/ratio.h)
+            val maxUnits=AnchorPlacement.maxUnits(work,ratio)
             require(maxUnits>0)
-            val units=minOf(current.width/ratio.w,current.height/ratio.h).coerceIn(1,maxUnits)
-            val next=(units+direction*stepSize(maxUnits)).coerceIn(1,maxUnits)
+            val units=(current.width/ratio.w).coerceIn(1,maxUnits)
+            val deltaUnits=((stepSize(work.width).toLong()+ratio.w/2)/ratio.w).toInt().coerceAtLeast(1)
+            val next=(units.toLong()+direction*deltaUnits).coerceIn(1L,maxUnits.toLong()).toInt()
             return Pixels(anchor,next*ratio.w,next*ratio.h,ratio)
         }
         fun step(value:Int,limit:Int)=(value.toLong()+direction*stepSize(limit))

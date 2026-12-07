@@ -14,7 +14,10 @@ internal object AnchorPlacement {
                 entries.singleOrNull { it.name==name } ?: if(legacyWide) LANDSCAPE else FREE
         }
     }
-    data class Spec(val anchor:Anchor,val widthPercent:Int,val heightPercent:Int,val aspect:Aspect) {
+    /** Percent of actual work-area width, not percent of each aspect's own maximum.
+     * legacyBox is used only for previously saved fit-inside presets, never for new edits. */
+    data class Spec(val anchor:Anchor,val widthPercent:Int,val heightPercent:Int,val aspect:Aspect,
+                    val legacyBox:Boolean=false) {
         constructor(anchor:Anchor,widthPercent:Int,heightPercent:Int,wide16x9:Boolean):
             this(anchor,widthPercent,heightPercent,if(wide16x9) Aspect.LANDSCAPE else Aspect.FREE)
         init { require(widthPercent in 1..100 && heightPercent in 1..100) }
@@ -23,9 +26,30 @@ internal object AnchorPlacement {
     data class Pixels(val anchor:Anchor,val width:Int,val height:Int,val aspect:Aspect=Aspect.FREE) {
         init { require(width>0 && height>0) }
     }
-    fun pixels(work:DexTasks.Bounds,spec:Spec):Pixels = Pixels(spec.anchor,
-        (work.width.toLong()*spec.widthPercent/100).toInt().coerceAtLeast(1),
-        (work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1),spec.aspect)
+    fun pixels(work:DexTasks.Bounds,spec:Spec):Pixels {
+        val w=(work.width.toLong()*spec.widthPercent/100).toInt().coerceAtLeast(1)
+        val h=(work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1)
+        val ratio=spec.aspect
+        if(spec.legacyBox && ratio!=Aspect.FREE && spec.anchor!=Anchor.FULL) {
+            val units=minOf(w/ratio.w,h/ratio.h)
+            require(units>0) { "Legacy preset does not fit" }
+            return Pixels(spec.anchor,units*ratio.w,units*ratio.h,ratio)
+        }
+        return Pixels(spec.anchor,w,h,ratio)
+    }
+
+    fun maxUnits(work:DexTasks.Bounds,aspect:Aspect):Int {
+        require(aspect!=Aspect.FREE && work.width>0 && work.height>0)
+        return minOf(work.width/aspect.w,work.height/aspect.h)
+    }
+
+    /** Normalize an old or clamped draft to its actual preview before editing it. */
+    fun editBasis(work:DexTasks.Bounds,spec:Spec):Spec {
+        if(spec.anchor==Anchor.FULL) return spec.copy(legacyBox=false)
+        val b=runCatching { bounds(work,spec) }.getOrNull() ?: return spec.copy(legacyBox=false)
+        fun percent(value:Int,span:Int)=((100L*value+span/2)/span).coerceIn(1,100).toInt()
+        return Spec(spec.anchor,percent(b.width,work.width),percent(b.height,work.height),spec.aspect)
+    }
     fun bounds(work:DexTasks.Bounds,spec:Spec):DexTasks.Bounds = bounds(work,pixels(work,spec))
 
     fun bounds(work:DexTasks.Bounds,spec:Pixels):DexTasks.Bounds {
@@ -34,8 +58,12 @@ internal object AnchorPlacement {
         var w=spec.width.coerceAtMost(work.width)
         var h=spec.height.coerceAtMost(work.height)
         if(spec.aspect!=Aspect.FREE) {
-            val units=minOf(w/spec.aspect.w,h/spec.aspect.h)
-            require(units>0) { "Requested aspect does not fit" }
+            // Horizontal occlusion is the size reference. Ignore the old rectangle's height
+            // when changing ratio; reduce width only when the real workspace cannot fit the
+            // derived height (or exact integral ratio requires rounding).
+            val limit=maxUnits(work,spec.aspect)
+            require(limit>0) { "Requested aspect does not fit" }
+            val units=(w/spec.aspect.w).coerceIn(1,limit)
             w=spec.aspect.w*units; h=spec.aspect.h*units
         }
         val left=work.left+(work.width-w)*spec.anchor.x/2

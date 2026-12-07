@@ -62,6 +62,42 @@ class AnchorQuickEditorTest {
         memory.remember(w,1,intent)
         assertEquals(Aspect.FREE,memory.resolve(w.copy(target=target.copy(usbGeneration=4)),1)?.aspect)
     }
+    @Test fun ratioSwitchPreservesHorizontalCoverageNotPreviousHeight() {
+        for(a in Anchor.entries.take(9)) {
+            val landscape=Pixels(a,480,270,Aspect.LANDSCAPE)
+            val before=AnchorPlacement.bounds(work,landscape)
+            val portrait=AnchorQuickEditor.aspect(landscape,Aspect.PORTRAIT)
+            val after=AnchorPlacement.bounds(work,portrait)
+            assertEquals(477,after.width)
+            assertEquals(848,after.height)
+            assertTrue(kotlin.math.abs(before.width-after.width)<16)
+            assertEquals(work.left+(work.width-after.width)*a.x/2,after.left)
+            assertEquals(work.top+(work.height-after.height)*a.y/2,after.top)
+            val wide=AnchorQuickEditor.aspect(Pixels(a,after.width,after.height,Aspect.PORTRAIT),Aspect.LANDSCAPE)
+            assertTrue(kotlin.math.abs(AnchorPlacement.bounds(work,wide).width-after.width)<16)
+        }
+    }
+    @Test fun portraitOnlyClampsAtRealWorkAreaAndSharesWidthStep() {
+        val a=Anchor.BOTTOM_RIGHT
+        val huge=Pixels(a,1800,100,Aspect.LANDSCAPE)
+        val fit=AnchorPlacement.bounds(work,AnchorQuickEditor.aspect(huge,Aspect.PORTRAIT))
+        assertEquals(567,fit.width); assertEquals(1008,fit.height)
+        assertEquals(work.right,fit.right); assertEquals(work.bottom,fit.bottom)
+        val landscape=Pixels(a,320,180,Aspect.LANDSCAPE)
+        val portrait=Pixels(a,324,576,Aspect.PORTRAIT)
+        for(step in listOf(1,5)) {
+            val l=AnchorQuickEditor.resize(work,landscape,AnchorQuickEditor.Axis.BOTH,1,step)
+            val r=AnchorQuickEditor.resize(work,portrait,AnchorQuickEditor.Axis.BOTH,1,step)
+            val desired=work.width*step/100
+            assertTrue(kotlin.math.abs(l.width-landscape.width-desired)<=8)
+            assertTrue(kotlin.math.abs(r.width-portrait.width-desired)<=5)
+            assertEquals(a,l.anchor); assertEquals(a,r.anchor)
+        }
+        val max=Pixels(a,fit.width,fit.height,Aspect.PORTRAIT)
+        assertEquals(max,AnchorQuickEditor.resize(work,max,AnchorQuickEditor.Axis.BOTH,1))
+        val shrunk=AnchorQuickEditor.resize(work,max,AnchorQuickEditor.Axis.BOTH,-1)
+        assertTrue(shrunk.width<max.width)
+    }
     @Test fun preciseStepAndPortablePortraitPreset() {
         val p=Pixels(Anchor.RIGHT,500,600,Aspect.FREE)
         val fine=AnchorQuickEditor.resize(work,p,AnchorQuickEditor.Axis.WIDTH,1,1)
