@@ -35,5 +35,9 @@ class AnchorWorkspaceTest {
         assertEquals(37,AnchorQuickPolicy.step(36,1))
         val keys=AnchorQuickPolicy.Profile.entries.flatMap { p -> (0..1).map { AnchorQuickPolicy.key(p,it) } }
         assertEquals(6,keys.distinct().size)
+        assertEquals(3,AnchorQuickPolicy.Profile.entries.map { AnchorQuickPolicy.dpiKey(it) }.distinct().size)
+        assertEquals(DexDisplayOverrides.Preset.DPI_180,AnchorQuickPolicy.dpiPreset("DPI_180"))
+        assertNull(AnchorQuickPolicy.dpiPreset("RESET_SIZE"))
+        assertNull(AnchorQuickPolicy.dpiPreset(null))
     }
 }

@@ -12,10 +12,18 @@ internal object AuraDiagnostics {
         Settings.Global.getInt(c.contentResolver,Settings.Global.BOOT_COUNT,-1)
     }.getOrDefault(-1)
     enum class Event { USB_ATTACHED, USB_DETACHED, WIRED_ROUTE_LOST, SHIZUKU_BINDER_LOST }
-    @Synchronized fun event(c:Context,event:Event) {
+    enum class Outcome { REQUEST, READBACK, VERIFIED, CONFIRMED, EXPIRED, UNVERIFIED }
+    fun event(c:Context,event:Event)=append(c,event.name)
+    fun hardware(c:Context,action:String,generation:Long,requested:AuraDisplayPolicy.Mode?,
+                 actual:AuraDisplayPolicy.Mode?,outcome:Outcome) {
+        // Allowlisted operation names only; no serial, raw reply, app identity or user-entered text.
+        if(action !in setOf("READ","FLAT","WIDE","SBS","ANCHOR_ON","ANCHOR_OFF","KEEP","UNDO")) return
+        append(c,"HARDWARE action=$action generation=$generation requested=${requested ?: "NONE"} actual=${actual ?: "UNKNOWN"} outcome=$outcome")
+    }
+    @Synchronized private fun append(c:Context,event:String) {
         val p=prefs(c)
         val events=(p.getString("events","").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()+
-            (event.name+" elapsedMs="+SystemClock.elapsedRealtime())).takeLast(12)
+            (event+" elapsedMs="+SystemClock.elapsedRealtime())).takeLast(24)
         p.edit().putString("events",events.joinToString("\n")).apply()
     }
     fun start(c:Context) {

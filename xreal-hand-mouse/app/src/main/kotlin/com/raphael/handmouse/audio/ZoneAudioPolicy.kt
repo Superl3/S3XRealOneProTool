@@ -14,8 +14,10 @@ internal object ZoneAudioPolicy {
         else -> if (strength == Strength.SOFT) Gains(.3f,.7f) else Gains(0f,1f)
     }
     /** A single app can own several windows. A conflicting/unknown placement must stay neutral. */
-    fun forApp(anchors: List<AnchorPlacement.Anchor>, strength: Strength): Gains =
-        anchors.map { gains(it,strength) }.distinct().singleOrNull() ?: Gains(1f,1f)
+    fun forApp(anchors: List<AnchorPlacement.Anchor?>, strength: Strength): Gains {
+        if(anchors.any { it==null }) return Gains(1f,1f)
+        return anchors.filterNotNull().map { gains(it,strength) }.distinct().singleOrNull() ?: Gains(1f,1f)
+    }
 
     /** Only verified bounds from the current display may feed a future audio backend. */
     fun side(work: DexTasks.Bounds, actual: DexTasks.Bounds): AnchorPlacement.Anchor? {
@@ -24,11 +26,11 @@ internal object ZoneAudioPolicy {
             actual.top < work.top || actual.bottom > work.bottom) return null
         val center = actual.left.toLong()+actual.right
         val screenCenter = work.left.toLong()+work.right
-        // Wide windows that straddle the centre are deliberately neutral.
+        // An anchored 60% window may cross the center but still clearly belong to one side.
+        // Use its verified horizontal center; tolerate 8 px of DeX readback adjustment.
         return when {
-            actual.right.toLong()*2 <= screenCenter -> AnchorPlacement.Anchor.LEFT
-            actual.left.toLong()*2 >= screenCenter -> AnchorPlacement.Anchor.RIGHT
-            center == screenCenter -> AnchorPlacement.Anchor.CENTER
+            center < screenCenter-16L -> AnchorPlacement.Anchor.LEFT
+            center > screenCenter+16L -> AnchorPlacement.Anchor.RIGHT
             else -> AnchorPlacement.Anchor.CENTER
         }
     }

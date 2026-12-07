@@ -206,6 +206,49 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         tuneUndo.setText(R.string.fov_tune_undo_short)
         tuningSection.addView(tuneTry1200)
         tuningSection.addView(tuneChoice)
+        // Manual profile selection only. Loading a preset never changes wm state; the existing
+        // explicit timed DPI trial is still the only apply path.
+        val dpiPrefs=getSharedPreferences("dex_anchor_placement",MODE_PRIVATE)
+        val korean=resources.configuration.locales[0].language=="ko"
+        fun tr(ko:String,en:String)=if(korean) ko else en
+        var dpiProfile=AnchorQuickPolicy.Profile.FLAT
+        val profileStatus=TextView(this).apply {
+            text=tr("DPI 프로필 (수동 선택 · 아직 불러오지 않음)","DPI profile (manual; not loaded)")
+        }
+        tuningSection.addView(profileStatus)
+        val profileButtons=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        val profileNames=listOf("2D","UW","SBS")
+        AnchorQuickPolicy.Profile.entries.forEachIndexed { index,profile ->
+            val button=Button(this).apply {
+                text=profileNames[index]; minHeight=dp(48)
+                setOnClickListener {
+                    dpiProfile=profile
+                    val saved=AnchorQuickPolicy.dpiPreset(dpiPrefs.getString(AnchorQuickPolicy.dpiKey(profile),null))
+                    val choice=saved ?: DexDisplayOverrides.Preset.RESET_DPI
+                    tuneChoice.setSelection(otherPresets.indexOf(choice))
+                    profileStatus.text=profileNames[index]+": "+if(saved==null)
+                        tr("미저장 · 기본 복원 선택됨","not saved; reset selected")
+                        else getString(saved.labelRes)+tr(" · 불러오기만 함"," · loaded only")
+                }
+            }
+            configControls+=button
+            profileButtons.addView(button,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        tuningSection.addView(profileButtons)
+        tuningSection.addView(Button(this).apply {
+            text=tr("선택 DPI 프로필에 저장","Save selected DPI to profile"); minHeight=dp(48)
+            setOnClickListener {
+                val preset=otherPresets.getOrNull(tuneChoice.selectedItemPosition)
+                if(preset==null || preset.resolution) {
+                    profileStatus.text=tr("DPI 항목만 저장할 수 있습니다.","Only DPI presets can be saved.")
+                } else {
+                    dpiPrefs.edit().putString(AnchorQuickPolicy.dpiKey(dpiProfile),preset.name).apply()
+                    profileStatus.text=profileNames[dpiProfile.ordinal]+": "+getString(preset.labelRes)+
+                        tr(" · 저장됨 (적용 아님)"," · saved, not applied")
+                }
+            }
+            configControls+=this
+        })
         tuningSection.addView(tuneTry)
         tuningSection.addView(tuneRead)
         tuneStatus = TextView(this).apply { setTextIsSelectable(true) }

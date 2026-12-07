@@ -50,6 +50,40 @@ class ManualZoneTransactionTest {
         assertEquals(a.bounds,state[1]?.bounds)
         assertEquals(b.bounds,state[2]?.bounds)
     }
+    @Test fun returnsActualVerifiedBoundsAndRejectsDuplicateTaskSet() {
+        val requested=DexTasks.Bounds(10,0,510,500)
+        val observed=requested.copy(right=514)
+        var current=a
+        var read=0
+        var verified:List<DexTasks.Task>?=null
+        var result=""
+        val runner=ManualZoneTransaction(2,"own",listOf(a,b),
+            ManualZonePlan.Plan(listOf(ManualZonePlan.Move(a,requested)),"ANCHOR"),FovZoneSession(),
+            command={ args,cb ->
+                if(args.last()=="am stack list") {
+                    read++
+                    cb(0,"RootTask id=1 displayId=2\n"+listOf(current,b).joinToString("\n") {
+                        val x=it.bounds
+                        "taskId=${it.id}: ${it.component} bounds=[${x.left},${x.top}][${x.right},${x.bottom}] visible=true"
+                    })
+                } else { current=a.copy(bounds=observed); cb(0,"") }
+            },live={true},later={delay,run -> if(delay<10_000) run()},log={},
+            onVerified={verified=it},complete={status,_->result=status})
+        runner.run()
+        assertEquals(2,read)
+        assertTrue(result.endsWith("BOUNDS_VERIFIED"))
+        assertEquals(observed,verified!!.single { it.id==a.id }.bounds)
+        var writes=0
+        ManualZoneTransaction(2,"own",listOf(a,b),plan,FovZoneSession(),
+            command={args,cb ->
+                if(args.last()=="am stack list") {
+                    val line="taskId=1: app.a/.A bounds=[0,0][500,500] visible=true"
+                    cb(0,"RootTask id=1 displayId=2\n$line\n$line")
+                } else { writes++; cb(0,"") }
+            },live={true},later={_,_->},log={},complete={status,_->result=status}).run()
+        assertEquals(0,writes)
+        assertTrue(result.startsWith("WINDOWS_CHANGED"))
+    }
     @Test fun changedSnapshotDoesNotMoveAnyWindow() {
         val (status,state)=execute(changed=true)
         assertTrue(status.startsWith("WINDOWS_CHANGED"))

@@ -43,5 +43,8 @@ internal object AnchorQuickPolicy {
         require(slot in 0..1)
         return "${profile.name}.$slot"
     }
+    fun dpiKey(profile:Profile):String = "${profile.name}.dpi"
+    fun dpiPreset(name:String?):DexDisplayOverrides.Preset? =
+        DexDisplayOverrides.Preset.entries.singleOrNull { it.name==name && !it.resolution }
     val defaultSpec = AnchorPlacement.Spec(AnchorPlacement.Anchor.CENTER,60,60,true)
 }

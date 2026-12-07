@@ -45,6 +45,9 @@ internal object AnchorPlacementDialog {
         val status=TextView(context).apply { text=tr("실제 DeX 창을 선택하세요. 흰 윤곽: 현재, 파란 윤곽: 요청.",
             "Choose a real DeX task. White outline: current, blue outline: requested.") }
         body.addView(status)
+        body.addView(TextView(context).apply {
+            text=tr("앱별 좌우 음향: 제어 백엔드 미확인 · 비활성","Per-app stereo: backend unverified · disabled")
+        })
         val taskRow=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
         body.addView(taskRow)
         val preview=AnchorPreview(context)

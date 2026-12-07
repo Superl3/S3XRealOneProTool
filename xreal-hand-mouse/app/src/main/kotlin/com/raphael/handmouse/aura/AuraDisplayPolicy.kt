@@ -39,6 +39,17 @@ internal object AuraDisplayPolicy {
         Mode.ULTRAWIDE,Mode.SBS -> width==3840 && height==1080
         Mode.UNKNOWN -> false
     }
+    /** A Keep click is provisional until fresh readback finishes before the monotonic deadline. */
+    fun beforeDeadline(now:Long, deadline:Long):Boolean = now < deadline
+
+    /** Two independent getter samples are required. A stable output timing can be identical to
+     * the pre-write timing (e.g. recovery from wide hardware while Android already reports 2D).
+     * Never infer the hardware mode from resolution or accept a contradictory second readback. */
+    fun verifiedMode(expected:Mode, first:Mode, second:Mode, firstMatches:Boolean,
+                     secondMatches:Boolean, sameTiming:Boolean, now:Long, deadline:Long):Boolean =
+        expected!=Mode.UNKNOWN && first==expected && second==expected &&
+            firstMatches && secondMatches && sameTiming && beforeDeadline(now,deadline)
+
     /** One recovery is allowed only on the original connection with a matched wide readback. */
     fun recovery(currentGeneration:Long, originalGeneration:Long, current:Mode, requested:Mode):Change? =
         if(currentGeneration==originalGeneration && requested in setOf(Mode.ULTRAWIDE,Mode.SBS) &&

@@ -32,6 +32,17 @@ class AuraHardwareActivity:AppCompatActivity() {
     private lateinit var experimental:CheckBox
     private lateinit var keep:Button
     private lateinit var undo:Button
+    private lateinit var trialFooter:LinearLayout
+    private lateinit var trialCountdown:TextView
+    private val trialTick=object:Runnable {
+        override fun run() {
+            val trial=pending ?: return
+            if(!resumed) return
+            if(!busy && !AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),trial.deadline)) {
+                start(Action.UNDO)
+            } else refreshButtons()
+        }
+    }
     private val buttons=mutableListOf<Button>()
     private val displayGeneration=AtomicLong(0)
     private val listener=object:DisplayManager.DisplayListener {
@@ -58,7 +69,7 @@ class AuraHardwareActivity:AppCompatActivity() {
         }
         fun label(s:String) { body.addView(TextView(this).apply { text=s }) }
         label("Aura direct hardware / experimental")
-        label("하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다.")
+        label("하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다. 이동 중에는 모드 시험을 하지 마세요.")
         route=Spinner(this).apply {
             adapter=ArrayAdapter(this@AuraHardwareActivity,android.R.layout.simple_spinner_dropdown_item,
                 listOf("NCM (read / experimental write)","ECM (read only)"))
@@ -77,8 +88,19 @@ class AuraHardwareActivity:AppCompatActivity() {
         button("3D SBS 시험",Action.SBS)
         button("Spatial Anchor 켜기 (2D 계열)",Action.ANCHOR_ON)
         button("Spatial Anchor 끄기",Action.ANCHOR_OFF)
-        keep=button("안경에서 실제 화면 확인 / 유지",Action.KEEP)
-        undo=button("2D로 복구",Action.UNDO)
+        keep=Button(this).apply { text="화면 확인 / 유지"; setOnClickListener { start(Action.KEEP) }; minHeight=dp(48) }
+        undo=Button(this).apply { text="2D 복구"; setOnClickListener { start(Action.UNDO) }; minHeight=dp(48) }
+        trialCountdown=TextView(this)
+        trialFooter=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(12),dp(8),dp(12),dp(8))
+            addView(trialCountdown)
+            addView(LinearLayout(this@AuraHardwareActivity).apply {
+                addView(keep,LinearLayout.LayoutParams(0,-2,1f))
+                addView(undo,LinearLayout.LayoutParams(0,-2,1f))
+            })
+            visibility=android.view.View.GONE
+        }
         label("지원 미검증: 밝기, 전자 차광, Sideview, 화면 크기, 재중심화. 물리 OSD를 사용하세요. 소프트웨어 FX와 독립입니다.")
         label("OSD Other에서 읽은 전체 펌웨어 버전 (TCP SW 버전과 별도)")
         val firmware=EditText(this).apply {
@@ -101,13 +123,24 @@ class AuraHardwareActivity:AppCompatActivity() {
             text="장애 진단 (개인 정보/영상 제외)"
             setOnClickListener { status.text=AuraDiagnostics.summary(this@AuraHardwareActivity) }
         })
-        setContentView(ScrollView(this).apply { addView(body) })
+        setContentView(LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            addView(ScrollView(this@AuraHardwareActivity).apply { addView(body) },LinearLayout.LayoutParams(-1,0,1f))
+            addView(trialFooter)
+            setOnApplyWindowInsetsListener { v,insets ->
+                val safe=insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(safe.left,safe.top,safe.right,safe.bottom)
+                insets
+            }
+        })
         status.text=manualNote()
         refreshButtons()
     }
+    private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onResume() { super.onResume(); resumed=true; refreshButtons() }
     override fun onPause() {
         resumed=false; lifecycleEpoch++
+        handler.removeCallbacks(trialTick)
         if(!busy) {
             if(pending!=null) status.text="Interrupted. "+manualNote()
             pending=null; releaseDisplay()
@@ -120,11 +153,13 @@ class AuraHardwareActivity:AppCompatActivity() {
         if(!busy) releaseDisplay()
         super.onDestroy()
     }
-    private fun manualNote():String=if(prefs.getBoolean("manual2d",false))
-        "이전 제어의 복구 여부 미확인: 안경 OSD에서 2D / Ultrawide 끄기, 필요하면 케이블 재연결. 이전 ID로 자동 복구하지 않습니다."
-        else if(prefs.getBoolean("manualAnchor",false))
-            "Spatial Anchor 변경 여부 미확인: 안경 OSD에서 상태를 확인하세요."
-        else "읽기 전용으로 시작합니다. 실제 기기 검증 전 기능은 실험용입니다."
+    private fun manualNote():String=buildList {
+        if(prefs.getBoolean("manual2d",false))
+            add("이전 제어의 복구 여부 미확인: 안경 OSD에서 2D / Ultrawide 끄기, 필요하면 케이블 재연결. 이전 ID로 자동 복구하지 않습니다.")
+        if(prefs.getBoolean("manualAnchor",false))
+            add("Spatial Anchor 변경 여부 미확인: 안경 OSD에서 상태를 확인하세요.")
+        if(isEmpty()) add("읽기 전용으로 시작합니다. 실제 기기 검증 전 기능은 실험용입니다.")
+    }.joinToString("\n")
     private fun releaseDisplay() {
         if(ownsDisplay) { ownsDisplay=false; AuraHardwareGate.displayBusy.set(false) }
     }
@@ -134,8 +169,15 @@ class AuraHardwareActivity:AppCompatActivity() {
             (b.tag==Action.READ || experimental.isChecked) }
         route.isEnabled=!busy && pending==null
         experimental.isEnabled=!busy && pending==null
-        keep.isEnabled=resumed && !busy && pending!=null
-        undo.isEnabled=keep.isEnabled
+        val trial=pending
+        val now=SystemClock.elapsedRealtime()
+        val seconds=trial?.let { ((it.deadline-now).coerceAtLeast(0)+999)/1000 }
+        keep.isEnabled=resumed && !busy && trial!=null && AuraDisplayPolicy.beforeDeadline(now,trial.deadline)
+        undo.isEnabled=resumed && !busy && trial!=null
+        trialFooter.visibility=if(trial!=null) android.view.View.VISIBLE else android.view.View.GONE
+        trialCountdown.text=if(busy) "하드웨어 다시 확인 중…" else "안경 실제 화면 확인 · ${seconds ?: 0}초"
+        handler.removeCallbacks(trialTick)
+        if(resumed && trial!=null) handler.postDelayed(trialTick,250L)
     }
     @Suppress("DEPRECATION")
     private fun output():Output?=runCatching {
@@ -170,7 +212,7 @@ class AuraHardwareActivity:AppCompatActivity() {
         val saved=pending
         if(saved!=null && action!=Action.KEEP && action!=Action.UNDO) return
         if(saved==null && (action==Action.KEEP || action==Action.UNDO)) return
-        if(action==Action.KEEP && saved!=null && SystemClock.elapsedRealtime()>=saved.deadline) {
+        if(action==Action.KEEP && saved!=null && !AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),saved.deadline)) {
             start(Action.UNDO); return
         }
         val writing=action.mode!=null || action.anchor!=null || action==Action.UNDO
@@ -194,6 +236,7 @@ class AuraHardwareActivity:AppCompatActivity() {
             status.text="USB generation changed or Aura unavailable. "+manualNote(); refreshButtons(); return
         }
         busy=true; refreshButtons()
+        AuraDiagnostics.hardware(this,action.name,connection.generation,action.mode,null,AuraDiagnostics.Outcome.REQUEST)
         status.text="Reading hardware state before "+action.name
         val token=lifecycleEpoch
         Thread({
@@ -202,6 +245,7 @@ class AuraHardwareActivity:AppCompatActivity() {
                     execute(action,saved,session)
                 }
             } catch(e:Exception) {
+                AuraDiagnostics.hardware(this,action.name,connection.generation,action.mode,null,AuraDiagnostics.Outcome.UNVERIFIED)
                 Result("UNVERIFIED: "+e.javaClass.simpleName+". No automatic retry. "+manualNote())
             } finally { AuraHardwareGate.controlBusy.set(false) }
             runOnUiThread {
@@ -211,11 +255,6 @@ class AuraHardwareActivity:AppCompatActivity() {
                 if(!isDestroyed) {
                     status.text=if(lifecycleEpoch==token) result.message else "Interrupted. "+manualNote()
                     refreshButtons()
-                    pending?.let { trial ->
-                        handler.postDelayed({
-                            if(pending===trial && resumed && !busy) start(Action.UNDO)
-                        },(trial.deadline-SystemClock.elapsedRealtime()).coerceAtLeast(1))
-                    }
                 }
             }
         },"AuraHardwareTrial").start()
@@ -231,13 +270,21 @@ class AuraHardwareActivity:AppCompatActivity() {
     private fun execute(action:Action,saved:Pending?,session:AuraHardwareSession):Result {
         val sw=session.version()
         val before=session.state()
+        AuraDiagnostics.hardware(this,action.name,session.generation,action.mode,before.mode,AuraDiagnostics.Outcome.READBACK)
         val baseline=output()
         val summary=report(before,sw,session.generation)
         if(action==Action.READ) return Result(summary+"\n"+manualNote())
         if(action==Action.KEEP) {
             check(saved!=null && saved.generation==session.generation && before.mode==saved.mode &&
                 matches(saved.mode,baseline) && baseline?.timing==saved.timing)
-            prefs.edit().putBoolean("manual2d",false).apply()
+            // A pre-deadline click is not sufficient when TCP readback completed late.
+            if(!AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),saved.deadline)) {
+                AuraDiagnostics.hardware(this,action.name,session.generation,saved.mode,before.mode,AuraDiagnostics.Outcome.EXPIRED)
+                return Result("Keep expired during readback; same-generation 2D recovery will be attempted.",saved)
+            }
+            check(session.current())
+            check(prefs.edit().putBoolean("manual2d",false).commit()) { "Confirmation journal not saved" }
+            AuraDiagnostics.hardware(this,action.name,session.generation,saved.mode,before.mode,AuraDiagnostics.Outcome.CONFIRMED)
             return Result("User confirmed optical picture; fresh hardware/timing readback matched.\n"+summary)
         }
         if(action.anchor!=null) {
@@ -269,45 +316,50 @@ class AuraHardwareActivity:AppCompatActivity() {
             return Result("No mode write: unchanged/unknown or return to 2D first.\n"+summary+"\n"+manualNote())
         }
         beginWrite(session,change)
-        val verified=waitForMode(session,requested,baseline)
+        val verified=waitForMode(session,requested)
         if(verified!=null) {
             val (state,actual)=verified
+            AuraDiagnostics.hardware(this,action.name,session.generation,requested,state.mode,AuraDiagnostics.Outcome.VERIFIED)
             val detail=report(state,sw,session.generation)
             if(requested==Mode.FLAT) {
                 prefs.edit().putBoolean("manual2d",false).apply()
                 return Result("2D readback and Android timing matched. Optical confirmation still required.\n"+detail)
             }
             val trial=Pending(session.generation,requested,actual.timing,SystemClock.elapsedRealtime()+15_000)
-            return Result("Wide mode readback and changed Android timing matched. Confirm the visible picture within 15 seconds. "+
+            return Result("Wide mode readback and stable Android timing matched. Confirm the visible picture within 15 seconds. "+
                 "If no confirmation, one same-USB-generation 2D recovery is attempted.\n"+detail,trial)
         }
         val current=session.state()
         val recovery=AuraDisplayPolicy.recovery(session.generation,session.generation,current.mode,requested)
         if(recovery!=null) {
-            val at=output()
             beginWrite(session,recovery)
-            if(waitForMode(session,Mode.FLAT,at)!=null) {
+            if(waitForMode(session,Mode.FLAT)!=null) {
                 prefs.edit().putBoolean("manual2d",false).apply()
                 return Result("Wide timing never verified; one 2D recovery matched. No retry.")
             }
         }
-        if(current.mode==Mode.FLAT && matches(Mode.FLAT,output())) {
+        val finalState=session.state()
+        if(finalState.mode==Mode.FLAT && matches(Mode.FLAT,output())) {
             prefs.edit().putBoolean("manual2d",false).apply()
             return Result("Wide mode not applied or dropped to 2D. No retry.")
         }
+        AuraDiagnostics.hardware(this,action.name,session.generation,requested,finalState.mode,AuraDiagnostics.Outcome.UNVERIFIED)
         return Result("Mode/timing unverified. "+manualNote())
     }
-    private fun waitForMode(session:AuraHardwareSession,mode:Mode,baseline:Output?):Pair<AuraDisplayPolicy.State,Output>? {
+    private fun waitForMode(session:AuraHardwareSession,mode:Mode):Pair<AuraDisplayPolicy.State,Output>? {
         val end=SystemClock.elapsedRealtime()+8_000
-        while(session.current() && SystemClock.elapsedRealtime()<end) {
+        while(session.current() && AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),end)) {
             val state=session.state()
             val actual=output()
             if(state.mode==mode && matches(mode,actual) && actual!=null &&
-                (baseline==null || actual.timing!=baseline.timing)) {
+                AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),end)) {
                 Thread.sleep(300)
+                if(!session.current() || !AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),end)) return null
+                val secondState=session.state()
                 val second=output()
-                if(session.current() && matches(mode,second) && second?.timing==actual.timing)
-                    return state to actual
+                if(session.current() && second!=null && AuraDisplayPolicy.verifiedMode(mode,state.mode,secondState.mode,
+                    matches(mode,actual),matches(mode,second),second.timing==actual.timing,
+                    SystemClock.elapsedRealtime(),end)) return secondState to second
             }
             Thread.sleep(200)
         }

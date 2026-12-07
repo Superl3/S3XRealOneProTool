@@ -30,6 +30,16 @@ class AuraDisplayPolicyTest {
         assertNull(p.anchorChange(AuraDisplayPolicy.State(true,false,false),true))
         assertEquals(true,p.anchorChange(AuraDisplayPolicy.State(false,true,false),true)?.enabled)
     }
+    @Test fun verificationUsesTwoHardwareReadbacksAndRealDeadline() {
+        val p=AuraDisplayPolicy
+        assertTrue(p.beforeDeadline(999,1000))
+        assertFalse(p.beforeDeadline(1000,1000))
+        assertTrue(p.verifiedMode(Mode.FLAT,Mode.FLAT,Mode.FLAT,true,true,true,999,1000))
+        assertFalse(p.verifiedMode(Mode.SBS,Mode.SBS,Mode.ULTRAWIDE,true,true,true,999,1000))
+        assertFalse(p.verifiedMode(Mode.FLAT,Mode.FLAT,Mode.FLAT,true,true,false,999,1000))
+        assertFalse(p.verifiedMode(Mode.FLAT,Mode.FLAT,Mode.FLAT,true,true,true,1000,1000))
+        assertFalse(p.verifiedMode(Mode.UNKNOWN,Mode.UNKNOWN,Mode.UNKNOWN,true,true,true,999,1000))
+    }
     @Test fun wireBytes() {
         val cmd=AuraControlWire.Command.STEREO_SET
         val enabled=AuraControlWire.request(cmd,7,true)
