@@ -1823,6 +1823,26 @@ class RemoteControllerOverlay(
                 }
             }.toTypedArray())
             val profile=anchorProfile
+            line(key(anchorText("현재 하드웨어 모드 읽기","Read current hardware mode")) {
+                val controller=anchorController
+                val token=anchorToken
+                anchorBusy=true
+                anchorMessage=anchorText("하드웨어 모드 확인 중","Reading hardware mode")
+                val started=controller?.detectAuraProfile { detected ->
+                    if(anchorMode && anchorToken==token) {
+                        anchorBusy=false
+                        if(detected!=null) anchorProfile=detected
+                        anchorMessage=if(detected==null) anchorText("모드 미확인 · 수동 선택","Mode unknown · select manually")
+                            else anchorText("확인된 모드: ","Verified mode: ")+detected.name
+                        requestRender()
+                    }
+                }==true
+                if(!started) {
+                    anchorBusy=false
+                    anchorMessage=anchorText("하드웨어 제어 중 또는 연결 미확인","Hardware busy or unavailable")
+                }
+                requestRender()
+            })
             line(*(0..1).map { slot ->
                 val spec=profile?.let { AnchorPresetStore.read(context,it,slot) }
                 val name=if(slot==0) "A" else "B"
@@ -1848,7 +1868,8 @@ class RemoteControllerOverlay(
                     AnchorAutoPolicy.Mode.LAST -> anchorText("마지막 위치","Last")
                     AnchorAutoPolicy.Mode.SLOTS -> anchorText("A/B 자동","Auto A/B")
                 }
-                text=anchorText("자동 배치 · ","Auto placement · ")+currentMode+" · "+config.profile.name
+                text=anchorText("자동 배치 · ","Auto placement · ")+currentMode+" · "+
+                    if(config.followHardware) anchorText("하드웨어 모드","Hardware mode") else config.profile.name
                 textSize=12f; gravity=Gravity.CENTER;setTextColor(Color.LTGRAY)
             },LinearLayout.LayoutParams(-1,dp(28)))
             line(*AnchorAutoPolicy.Mode.entries.map { mode ->
@@ -1857,14 +1878,21 @@ class RemoteControllerOverlay(
                     AnchorAutoPolicy.Mode.LAST -> anchorText("마지막 위치","Last")
                     AnchorAutoPolicy.Mode.SLOTS -> anchorText("A/B 자동","Auto A/B")
                 }
-                key(name,active=config.mode==mode && config.profile==profile,enabled=profile!=null) {
+                key(name,active=config.mode==mode && (config.followHardware || config.profile==profile),enabled=profile!=null) {
                     if(profile!=null) {
-                        controller?.configureAnchorAuto(AnchorAutoPolicy.Config(mode,profile))
+                        controller?.configureAnchorAuto(AnchorAutoPolicy.Config(mode,profile,config.followHardware))
                         anchorMessage=anchorText("새 창부터 적용","Applies to new windows")
                         requestRender()
                     }
                 }
             }.toTypedArray())
+            line(key(anchorText("하드웨어 모드 따라가기","Follow hardware mode"),active=config.followHardware) {
+                controller?.configureAnchorAuto(config.copy(followHardware=!config.followHardware,
+                    profile=profile ?: config.profile))
+                anchorMessage=if(!config.followHardware) anchorText("실제 모드 확인 후에만 자동 배치","Auto only after hardware readback")
+                    else anchorText("수동 프로필 사용","Use manual profile")
+                requestRender()
+            })
             val slots=(0..1).map { slot -> profile?.let { AnchorPresetStore.read(context,it,slot) } }
             val arrange=AnchorWorkspace.Action.Arrange(slots)
             line(key(anchorText("현재 창 A/B 배치","Arrange current A/B"),enabled=w?.plan(arrange)!=null) {

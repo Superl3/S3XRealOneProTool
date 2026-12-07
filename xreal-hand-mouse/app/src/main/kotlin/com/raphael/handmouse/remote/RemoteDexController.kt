@@ -185,6 +185,7 @@ class RemoteDexController(
     private val anchorAuto=AnchorAutoTracker()
     private var autoConfig=AnchorAutoStore.config(service)
     private var autoReadBusy=false
+    private var autoStableFingerprint:List<DexTasks.Task>?=null
     private var autoEpoch=0
     private var autoDestroyed=false
     private val autoTick=object:Runnable {
@@ -206,6 +207,7 @@ class RemoteDexController(
     private fun resetAnchorAuto() {
         autoEpoch++
         autoReadBusy=false
+        autoStableFingerprint=null
         anchorAuto.reset()
     }
     private fun scheduleAnchorAuto() {
@@ -219,32 +221,69 @@ class RemoteDexController(
         val config=autoConfig
         val token=autoEpoch
         autoReadBusy=true
+        fun current()=token==autoEpoch && config==autoConfig && !autoDestroyed
+        fun idle()=current() && panel.autoPlacementAllowed() && !anchorMenuOpen &&
+            !windowOperationInProgress && padPressAt==null
         val accepted=readAnchorSnapshot(interactive=false) { w ->
-            if(token!=autoEpoch)return@readAnchorSnapshot
-            autoReadBusy=false
-            if(w==null || config!=autoConfig) { anchorAuto.reset();return@readAnchorSnapshot }
-            if(!panel.autoPlacementAllowed() || anchorMenuOpen || windowOperationInProgress ||
-                padPressAt!=null) return@readAnchorSnapshot
+            if(!current())return@readAnchorSnapshot
+            if(w==null) {autoReadBusy=false;anchorAuto.reset();autoStableFingerprint=null;return@readAnchorSnapshot}
+            if(!idle()) {autoReadBusy=false;return@readAnchorSnapshot}
             val observed=anchorAuto.observe(w)
-            observed.stable.forEach { AnchorAutoStore.remember(service,config.profile,w,it) }
-            // One new task per verified census. Failed/occupied placement is not retried.
-            val task=observed.candidates.firstOrNull() ?: return@readAnchorSnapshot
-            val slots=(0..1).map { AnchorPresetStore.read(service,config.profile,it) }
-            val last=AnchorAutoStore.read(service,config.profile,AnchorAutoPolicy.pkg(task),w.work)
-            val action=AnchorAutoPolicy.newTask(w,task,config,slots,last)
-            anchorAuto.consume(task,preserveMemory=last!=null)
-            if(action==null)return@readAnchorSnapshot
-            applyAnchorPlacement(w,action,quiet=true,autoStart={
-                token==autoEpoch && config==autoConfig && panel.autoPlacementAllowed() && padPressAt==null
-            }) { _,actual ->
-                if(token==autoEpoch && config==autoConfig && actual!=null) {
-                    actual.tasks.singleOrNull { it.id==task.id }?.let {
-                        AnchorAutoStore.remember(service,config.profile,actual,it)
-                    }
+            fun handle(proof:com.raphael.handmouse.aura.AuraModeEvidence.Proof?) {
+                if(!current())return
+                autoReadBusy=false
+                if(!idle())return
+                val detected=proof?.let { AnchorQuickPolicy.profile(it.mode) }
+                val profile=config.effective(detected)
+                if(profile==null) {
+                    // Never fall back to a manual profile when Follow is enabled. Consume
+                    // this candidate once, not an unexpected delayed move minutes later.
+                    observed.candidates.forEach { anchorAuto.consume(it,true) }
+                    autoStableFingerprint=observed.stable
+                    return
                 }
+                fun proofCurrent()=!config.followHardware || proof?.valid(SystemClock.elapsedRealtime(),
+                    com.raphael.handmouse.aura.AuraModeProbe.key(service,w.target.id))==true
+                if(tuneTarget()!=w.target || !proofCurrent()) {
+                    anchorAuto.reset();autoStableFingerprint=null;return
+                }
+                observed.stable.forEach { AnchorAutoStore.remember(service,profile,w,it) }
+                autoStableFingerprint=observed.stable
+                val task=observed.candidates.firstOrNull() ?: return
+                val slots=(0..1).map { AnchorPresetStore.read(service,profile,it) }
+                val last=AnchorAutoStore.read(service,profile,AnchorAutoPolicy.pkg(task),w.work)
+                val action=AnchorAutoPolicy.newTask(w,task,config,slots,last)
+                anchorAuto.consume(task,preserveMemory=last!=null)
+                if(action==null)return
+                applyAnchorPlacement(w,action,quiet=true,rememberProfile=profile,autoStart={
+                    current() && panel.autoPlacementAllowed() && padPressAt==null && proofCurrent()
+                }) { _,_ -> Unit }
             }
+            if(config.followHardware) {
+                // A new task always needs a fresh hardware read, even at unchanged 3840x1080.
+                // Stable unchanged geometry alone never causes continuous control RPC traffic.
+                if(observed.candidates.isEmpty() && autoStableFingerprint==observed.stable) {
+                    autoReadBusy=false;return@readAnchorSnapshot
+                }
+                if(!readAuraMode(w.target,::handle))handle(null)
+            } else handle(null)
         }
-        if(!accepted && token==autoEpoch){autoReadBusy=false;anchorAuto.reset()}
+        if(!accepted && token==autoEpoch){autoReadBusy=false;anchorAuto.reset();autoStableFingerprint=null}
+    }
+
+    private fun readAuraMode(target:DexDisplayTuner.Target,
+                            complete:(com.raphael.handmouse.aura.AuraModeEvidence.Proof?)->Unit):Boolean {
+        if(windowOperationInProgress || tuneTarget()!=target)return false
+        val key=com.raphael.handmouse.aura.AuraModeProbe.key(service,target.id) ?: return false
+        if(key.generation!=target.usbGeneration || key.epoch!=target.hardwareEpoch || key.modeId!=target.physicalModeId)return false
+        return com.raphael.handmouse.aura.AuraModeProbe.start(service,key) { proof ->
+            complete(proof?.takeIf { !autoDestroyed && !windowOperationInProgress && tuneTarget()==target })
+        }
+    }
+
+    internal fun detectAuraProfile(complete:(AnchorQuickPolicy.Profile?)->Unit):Boolean {
+        val target=tuneTarget() ?: return false
+        return readAuraMode(target) { proof -> complete(proof?.let { AnchorQuickPolicy.profile(it.mode) }) }
     }
     internal fun anchorUndo(w:AnchorWorkspace,id:Int)=anchorHistory.undo(w,id)
     internal fun anchorEdit(w:AnchorWorkspace,id:Int)=anchorEdits.resolve(w,id)
@@ -1295,6 +1334,7 @@ class RemoteDexController(
     internal fun applyAnchorPlacement(workspace: AnchorWorkspace, action: AnchorWorkspace.Action,
                                       quiet:Boolean=false,historyGroup:Any?=null,
                                       autoStart:(()->Boolean)?=null,
+                                      rememberProfile:AnchorQuickPolicy.Profile?=autoConfig.effective(null),
                                       complete: (String, AnchorWorkspace?) -> Unit): Boolean {
         refreshFovContext()
         val s = bounds() ?: return false
@@ -1308,7 +1348,7 @@ class RemoteDexController(
             anchorHistory.undo(workspace,action.taskId)!=action) return false
         if(autoStart?.invoke()==false)return false
         val plan = workspace.plan(action) ?: return false
-        val memoryProfile=autoConfig.profile
+        val memoryProfile=rememberProfile
         val bridge = shellBridge()
         if (!bridge.permissionGranted) return false
         if (fovDisplay != selection || fovGeometry != (work to density)) {
@@ -1350,7 +1390,7 @@ class RemoteDexController(
                     }
                     if(intent!=null) anchorEdits.remember(actual,m.task.id,intent)
                     else anchorEdits.resolve(actual,m.task.id) // invalidate changed old geometry
-                    actual.tasks.singleOrNull { it.id==m.task.id }?.let {
+                    if(memoryProfile!=null) actual.tasks.singleOrNull { it.id==m.task.id }?.let {
                         AnchorAutoStore.remember(service,memoryProfile,actual,it)
                     }
                 }

@@ -3,7 +3,10 @@ package com.raphael.handmouse.remote
 /** Generic A/B slots are independent of application identity. Last-position memory is separate. */
 internal object AnchorAutoPolicy {
     enum class Mode { OFF, LAST, SLOTS }
-    data class Config(val mode:Mode=Mode.OFF,val profile:AnchorQuickPolicy.Profile=AnchorQuickPolicy.Profile.FLAT)
+    data class Config(val mode:Mode=Mode.OFF,val profile:AnchorQuickPolicy.Profile=AnchorQuickPolicy.Profile.FLAT,
+                      val followHardware:Boolean=false) {
+        fun effective(detected:AnchorQuickPolicy.Profile?)=if(followHardware) detected else profile
+    }
     fun inside(b:DexTasks.Bounds,w:DexTasks.Bounds)=b.width>0 && b.height>0 &&
         b.left>=w.left && b.top>=w.top && b.right<=w.right && b.bottom<=w.bottom
     fun overlaps(a:DexTasks.Bounds,b:DexTasks.Bounds)=

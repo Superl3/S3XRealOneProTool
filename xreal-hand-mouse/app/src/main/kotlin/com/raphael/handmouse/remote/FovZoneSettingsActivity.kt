@@ -212,29 +212,47 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         val korean=resources.configuration.locales[0].language=="ko"
         fun tr(ko:String,en:String)=if(korean) ko else en
         var dpiProfile=AnchorQuickPolicy.Profile.FLAT
+        var profileReadToken=0
         val profileStatus=TextView(this).apply {
             text=tr("DPI 프로필 (수동 선택 · 아직 불러오지 않음)","DPI profile (manual; not loaded)")
         }
         tuningSection.addView(profileStatus)
         val profileButtons=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
         val profileNames=listOf("2D","UW","SBS")
+        fun selectDpiProfile(profile:AnchorQuickPolicy.Profile) {
+            dpiProfile=profile
+            val saved=AnchorQuickPolicy.dpiPreset(dpiPrefs.getString(AnchorQuickPolicy.dpiKey(profile),null))
+            val choice=saved ?: DexDisplayOverrides.Preset.RESET_DPI
+            tuneChoice.setSelection(otherPresets.indexOf(choice))
+            profileStatus.text=profileNames[profile.ordinal]+": "+if(saved==null)
+                tr("미저장 · 기본 복원 선택됨","not saved; reset selected")
+                else getString(saved.labelRes)+tr(" · 불러오기만 함"," · loaded only")
+        }
         AnchorQuickPolicy.Profile.entries.forEachIndexed { index,profile ->
             val button=Button(this).apply {
                 text=profileNames[index]; minHeight=dp(48)
-                setOnClickListener {
-                    dpiProfile=profile
-                    val saved=AnchorQuickPolicy.dpiPreset(dpiPrefs.getString(AnchorQuickPolicy.dpiKey(profile),null))
-                    val choice=saved ?: DexDisplayOverrides.Preset.RESET_DPI
-                    tuneChoice.setSelection(otherPresets.indexOf(choice))
-                    profileStatus.text=profileNames[index]+": "+if(saved==null)
-                        tr("미저장 · 기본 복원 선택됨","not saved; reset selected")
-                        else getString(saved.labelRes)+tr(" · 불러오기만 함"," · loaded only")
-                }
+                setOnClickListener { profileReadToken++; selectDpiProfile(profile) }
             }
             configControls+=button
             profileButtons.addView(button,LinearLayout.LayoutParams(0,-2,1f))
         }
         tuningSection.addView(profileButtons)
+        tuningSection.addView(Button(this).apply {
+            text=tr("현재 하드웨어 모드 프로필 읽기","Read current hardware mode profile"); minHeight=dp(48)
+            setOnClickListener {
+                val token=++profileReadToken
+                val service=HandMouseAccessibilityService.instance
+                profileStatus.text=tr("하드웨어 모드 조회 중","Reading hardware mode")
+                val started=service?.detectAuraProfile { profile ->
+                    if(token==profileReadToken && !isFinishing && !isDestroyed) {
+                        if(profile==null) profileStatus.text=tr("모드 확인 실패 · 자동 적용 없음","Mode unknown; nothing applied")
+                        else selectDpiProfile(profile)
+                    }
+                }==true
+                if(!started)profileStatus.text=tr("Aura 연결 또는 제어 상태 확인","Check Aura connection or busy state")
+            }
+            configControls+=this
+        })
         tuningSection.addView(Button(this).apply {
             text=tr("선택 DPI 프로필에 저장","Save selected DPI to profile"); minHeight=dp(48)
             setOnClickListener {

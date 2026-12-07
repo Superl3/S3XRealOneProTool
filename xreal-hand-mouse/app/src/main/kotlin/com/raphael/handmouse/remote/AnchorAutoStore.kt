@@ -9,10 +9,11 @@ internal object AnchorAutoStore {
         val p=prefs(c)
         val mode=AnchorAutoPolicy.Mode.entries.singleOrNull { it.name==p.getString("mode",null) } ?: AnchorAutoPolicy.Mode.OFF
         val profile=AnchorQuickPolicy.Profile.entries.singleOrNull { it.name==p.getString("profile",null) } ?: AnchorQuickPolicy.Profile.FLAT
-        return AnchorAutoPolicy.Config(mode,profile)
+        return AnchorAutoPolicy.Config(mode,profile,p.getBoolean("followHardware",false))
     }
     fun configure(c:Context,config:AnchorAutoPolicy.Config) {
-        prefs(c).edit().putString("mode",config.mode.name).putString("profile",config.profile.name).apply()
+        prefs(c).edit().putString("mode",config.mode.name).putString("profile",config.profile.name)
+            .putBoolean("followHardware",config.followHardware).apply()
     }
     fun read(c:Context,profile:AnchorQuickPolicy.Profile,pkg:String,w:DexTasks.Bounds):DexTasks.Bounds?=
         AnchorAutoPolicy.Relative.decode(prefs(c).getString("last.${profile.name}.$pkg",null))?.bounds(w)

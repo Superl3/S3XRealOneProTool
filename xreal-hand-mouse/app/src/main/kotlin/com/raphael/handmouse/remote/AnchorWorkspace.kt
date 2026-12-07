@@ -57,6 +57,12 @@ internal data class AnchorWorkspace(
 
 internal object AnchorQuickPolicy {
     enum class Profile { FLAT, ULTRAWIDE, SBS }
+    fun profile(mode:com.raphael.handmouse.aura.AuraDisplayPolicy.Mode):Profile?=when(mode) {
+        com.raphael.handmouse.aura.AuraDisplayPolicy.Mode.FLAT -> Profile.FLAT
+        com.raphael.handmouse.aura.AuraDisplayPolicy.Mode.ULTRAWIDE -> Profile.ULTRAWIDE
+        com.raphael.handmouse.aura.AuraDisplayPolicy.Mode.SBS -> Profile.SBS
+        com.raphael.handmouse.aura.AuraDisplayPolicy.Mode.UNKNOWN -> null
+    }
     fun step(value:Int, delta:Int):Int = (value.toLong()+delta).coerceIn(1L,100L).toInt()
     fun key(profile:Profile, slot:Int):String {
         require(slot in 0..1)
