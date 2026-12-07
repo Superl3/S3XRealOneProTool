@@ -1,0 +1,13 @@
+<resources>
+<string name="anchor_title">Window anchor and size</string>
+<string name="anchor_tl">Top L</string><string name="anchor_t">Top</string><string name="anchor_tr">Top R</string>
+<string name="anchor_l">Left</string><string name="anchor_c">Center</string><string name="anchor_r">Right</string>
+<string name="anchor_bl">Bottom L</string><string name="anchor_b">Bottom</string><string name="anchor_br">Bottom R</string>
+<string name="anchor_full">Full work area</string>
+<string name="anchor_width">Width: %1$d%%</string><string name="anchor_height">Height: %1$d%%</string>
+<string name="anchor_aspect">Keep 16:9</string>
+<string name="anchor_hint">Full always fills the work area. Choose Center, 100% width and height, and 16:9 for the largest 16:9 fit. Actual DeX app minimum size may differ.</string>
+<string name="anchor_apply">Apply to top window</string>
+<string name="anchor_legacy">Legacy multi-window zone layout</string>
+<string name="anchor_failed">Window anchor request unavailable</string>
+</resources>

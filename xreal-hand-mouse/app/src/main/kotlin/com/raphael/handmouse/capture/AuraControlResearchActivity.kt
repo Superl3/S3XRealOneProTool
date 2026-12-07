@@ -80,7 +80,7 @@ class AuraControlResearchActivity : AppCompatActivity() {
         action("2b. Read RGB config (experimental)", AuraRgbExperiment.Mode.RGB_CONFIG)
         action("3. Read factory camera inventory (after IMU is ready)", AuraRgbExperiment.Mode.FACTORY_CALIBRATION)
         action("4. Observe current native OSD mode (no START)", AuraRgbExperiment.Mode.NATIVE_OBSERVE)
-        action("Legacy RGB START trial (already rejected on current Aura)", AuraRgbExperiment.Mode.RGB_TRIAL)
+        // Legacy START is retained in regression tests only; no Aura activation without new evidence.
         stopButton = Button(this).apply {
             text = "Cancel / clean up"; isEnabled = false
             setOnClickListener { cancelled = true; isEnabled = false; line("Cancelling; waiting for bounded STOP cleanup.") }
@@ -252,6 +252,6 @@ class AuraControlResearchActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "AuraRgbControl"
-        private val busy = AtomicBoolean(false)
+        private val busy = com.raphael.handmouse.aura.AuraHardwareGate.controlBusy
     }
 }

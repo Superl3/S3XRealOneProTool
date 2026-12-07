@@ -82,7 +82,7 @@ class RemoteShellBridge(
 
     /** [runCommand] calls waiting for the shell service. Main thread. */
     private class PendingRun(val command: Array<String>, val stillValid: () -> Boolean,
-        val onResult: (Int, String) -> Unit)
+        val onResult: (Int, String) -> Unit,val audioProbeUids:IntArray?=null)
     private val pendingRuns = ArrayList<PendingRun>()
 
     // Virtual mouse state. The open callbacks and the generation are touched on the main thread only;
@@ -204,7 +204,7 @@ class RemoteShellBridge(
             // the DeX display and checks the pointer is there; 4: virtual uinput mouse (MOUSE_* transactions);
             // 3: commands time out (RemoteCommandRunner).
             // Shizuku restarts a service left at an older version.
-            .version(7)
+            .version(8)
             .tag("${serviceName}_shell")
     }
 
@@ -249,6 +249,7 @@ class RemoteShellBridge(
     }
 
     private val binderDead = Shizuku.OnBinderDeadListener {
+        com.raphael.handmouse.aura.AuraDiagnostics.event(context,com.raphael.handmouse.aura.AuraDiagnostics.Event.SHIZUKU_BINDER_LOST)
         remote = null
         bindRequested = false
         mainHandler.removeCallbacks(bindTimeout)
@@ -373,17 +374,35 @@ class RemoteShellBridge(
             onResult(COMMAND_NOT_RUN, "not run: operation expired")
             return
         }
-        val run = PendingRun(argv.copyOf(), stillValid, onResult)
+        enqueueRun(PendingRun(argv.copyOf(),stillValid,onResult))
+    }
+
+    /** Explicit read-only capability probe; never asks for new permission or falls back to root.
+     * It shares the bounded worker and generation checks with existing reads. */
+    internal fun probeZoneAudio(uids:IntArray,stillValid:()->Boolean,onResult:(Int,String)->Unit) {
+        if(!permissionGranted || !com.raphael.handmouse.audio.ZoneAudioProbeReport.validUids(uids) ||
+            !runCatching(stillValid).getOrDefault(false)) {
+            onResult(COMMAND_NOT_RUN,"Audio probe unavailable");return
+        }
+        enqueueRun(PendingRun(emptyArray(),stillValid,onResult,uids.copyOf()))
+    }
+
+    private fun enqueueRun(run:PendingRun) {
         if (remote != null) {
             submitRun(run)
             return
         }
         if (pendingRuns.size >= MAX_PENDING_RUNS) {
-            onResult(COMMAND_NOT_RUN, "not run: too many requests waiting for the shell")
+            run.onResult(COMMAND_NOT_RUN, "not run: too many requests waiting for the shell")
             return
         }
         pendingRuns += run
-        startBinding()?.let(::failPendingMouseOpens)
+        if(run.audioProbeUids!=null) {
+            if(!permissionGranted || !bind()) {
+                pendingRuns.remove(run)
+                run.onResult(COMMAND_NOT_RUN,"Audio probe unavailable")
+            }
+        } else startBinding()?.let(::failPendingMouseOpens)
     }
 
     /**
@@ -749,8 +768,10 @@ class RemoteShellBridge(
             val valid = CommandPreflight.check(post = mainHandler::post, valid = {
                 !destroyed && remote === binder && permissionGranted && run.stillValid()
             })
-            val (code, output) = if (valid) exec(run.command, binder)
-                else COMMAND_NOT_RUN to "not run: operation or shell session expired"
+            val (code, output) = if (valid) {
+                if(run.audioProbeUids!=null) execAudioProbe(run.audioProbeUids,binder)
+                else exec(run.command,binder)
+            } else COMMAND_NOT_RUN to "not run: operation or shell session expired"
             mainHandler.post { if (!destroyed) run.onResult(code, output) }
         }
         try {
@@ -775,6 +796,26 @@ class RemoteShellBridge(
             data.recycle()
             reply.recycle()
         }
+    }
+
+    private fun execAudioProbe(uids:IntArray,expectedBinder:IBinder?):Pair<Int,String> {
+        val binder=expectedBinder ?: return COMMAND_NOT_RUN to "Audio probe unavailable"
+        if(destroyed || remote!==binder)return COMMAND_NOT_RUN to "Audio probe expired"
+        val data=Parcel.obtain()
+        val reply=Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(RemoteShellProtocol.DESCRIPTOR)
+            data.writeIntArray(uids)
+            if(!binder.transact(RemoteShellProtocol.TRANSACTION_ZONE_AUDIO_PROBE,data,reply,0))
+                return COMMAND_NOT_RUN to "Audio probe unsupported"
+            reply.readException()
+            val report=com.raphael.handmouse.audio.ZoneAudioProbeReport.decode(reply.readString().orEmpty())
+            if(report==null) -1 to "Invalid audio probe reply" else 0 to report.encode()
+        } catch(e:DeadObjectException) {
+            onRemoteDied(binder)
+            -1 to "Audio probe service disconnected"
+        } catch(_:Exception) { -1 to "Audio probe unavailable" }
+        finally { data.recycle();reply.recycle() }
     }
 
     private fun exec(command: Array<String>, expectedBinder: IBinder?): Pair<Int, String> {

@@ -13,6 +13,9 @@ internal class ManualZoneTransaction(
     private val live: ()->Boolean,
     private val later: (Long,()->Unit)->Unit,
     private val log: (String)->Unit,
+    private val onVerified: (List<DexTasks.Task>)->Unit = {},
+    private val preflight: (DexTasks.Snapshot)->Boolean = { true },
+    private val onRead: (DexTasks.Snapshot)->Unit = {},
     private val complete: (String,Set<Int>)->Unit,
 ) {
     private val expected = initial.associateBy { it.id }.toMutableMap()
@@ -44,27 +47,33 @@ internal class ManualZoneTransaction(
             }
         } catch(e: Exception) { finish("COMMAND_ERROR · use Restore if needed") }
     }
-    private fun read(block: (List<DexTasks.Task>?)->Unit) {
+    private fun read(initial:Boolean=false,block: (List<DexTasks.Task>?)->Unit) {
         call(DexTasks.LIST_COMMAND) { code,out ->
             val snapshot=DexTasks.snapshot(out)
-            block(if(code==0 && snapshot.completeFor(displayId))
+            val valid=code==0 && snapshot.completeFor(displayId)
+            if(valid) onRead(snapshot)
+            block(if(valid && (!initial || preflight(snapshot)))
                 ManualZonePlan.apps(snapshot,displayId,ownPackage) else null)
         }
     }
     private fun same(tasks: List<DexTasks.Task>?, task: DexTasks.Task): DexTasks.Task? =
         tasks?.singleOrNull { it.id==task.id && it.component==task.component && it.displayId==task.displayId }
     private fun consistent(tasks: List<DexTasks.Task>?) =
-        tasks!=null && tasks.size==expected.size && tasks.all { expected[it.id]==it }
+        tasks!=null && tasks.size==expected.size && tasks.distinctBy { it.id }.size==tasks.size &&
+            tasks.all { expected[it.id]==it }
 
     fun run() {
-        read { tasks ->
+        read(initial=true) { tasks ->
             if (consistent(tasks)) next(0) else rollback("WINDOWS_CHANGED")
         }
     }
 
     // Each verified readback is also the preflight snapshot for the following move.
     private fun next(index: Int) {
-        if(index==plan.moves.size) { finish(plan.reason+" · BOUNDS_VERIFIED"); return }
+        if(index==plan.moves.size) {
+            onVerified(expected.values.sortedBy { it.id })
+            finish(plan.reason+" · BOUNDS_VERIFIED"); return
+        }
         val move=plan.moves[index]
         val before=expected[move.task.id]
         if(before==null || before!=move.task) { rollback("TASK_CHANGED"); return }
@@ -73,6 +82,12 @@ internal class ManualZoneTransaction(
         attempted += before.id
         log("ZONE task="+before.id+" "+before.bounds+" -> "+move.destination)
         call(DexTasks.resizeCommand(before.id,move.destination)) { code,_ ->
+            // A rejected pre-dispatch lease proves this write did not run. Do not attribute
+            // a later externally moved rectangle to this transaction and roll it back.
+            if(code==RemoteShellBridge.COMMAND_NOT_RUN) {
+                rollback("COMMAND_NOT_RUN")
+                return@call
+            }
             fun verify(attempt: Int) {
                 read { after ->
                     val actual=same(after,before)

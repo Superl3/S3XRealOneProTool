@@ -138,6 +138,18 @@ class HandMouseAccessibilityService : AccessibilityService() {
     /** In-process, non-exported FOV settings entry point. Explicit user action only. */
     internal fun requestFovZones(restore: Boolean): Boolean =
         ::remoteController.isInitialized && remoteController.applyFovZones(restore)
+    internal fun canStartAuraHardwareTrial(): Boolean =
+        ::remoteController.isInitialized && !remoteController.windowOperationInProgress
+    internal fun readAnchorWorkspace(complete: (com.raphael.handmouse.remote.AnchorWorkspace?) -> Unit): Boolean =
+        ::remoteController.isInitialized && remoteController.readAnchorWorkspace(complete)
+    internal fun requestAnchorPlacement(workspace: com.raphael.handmouse.remote.AnchorWorkspace,
+        action: com.raphael.handmouse.remote.AnchorWorkspace.Action,
+        complete: (String, com.raphael.handmouse.remote.AnchorWorkspace?) -> Unit): Boolean =
+        ::remoteController.isInitialized && remoteController.applyAnchorPlacement(workspace, action, complete=complete)
+    internal fun inspectZoneAudio(complete:(com.raphael.handmouse.audio.ZoneAudioProbeReport?)->Unit):Boolean =
+        ::remoteController.isInitialized && remoteController.inspectZoneAudio(complete)
+    internal fun detectAuraProfile(complete:(com.raphael.handmouse.remote.AnchorQuickPolicy.Profile?)->Unit):Boolean =
+        ::remoteController.isInitialized && remoteController.detectAuraProfile(complete)
     internal fun requestDexTune(preset: com.raphael.handmouse.remote.DexDisplayOverrides.Preset?) {
         if (::remoteController.isInitialized) remoteController.requestDexTune(preset)
     }

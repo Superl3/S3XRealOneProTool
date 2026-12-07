@@ -2,7 +2,7 @@
 <resources>
     <string name="zone_button">Zone</string>
     <string name="zone_cancel_short">Cancel</string>
-    <string name="zone_description">Tap to place the front window. Hold and release to arrange open windows.</string>
+    <string name="zone_description">Move the front window to a fixed Zone</string>
     <string name="zone_count_less">Fewer Zones</string>
     <string name="zone_count_more">More Zones</string>
     <string name="zone_available_minimum">%1$d available · minimum window %2$d×%3$d px</string>
@@ -22,7 +22,7 @@
     <string name="zone_target_current">Target window: %1$s · currently in Zone %2$d</string>
     <string name="zone_help_short">Help</string>
     <string name="zone_help_title">How to use Zones</string>
-    <string name="zone_help_body">Tap Zone to place the front window. Hold Zone to arrange open windows.\nIn the layout map, tap the center bands to toggle them or drag the handles to resize. Edits apply when released.</string>
+    <string name="zone_help_body">In Advanced settings choose Move to Zone or Arrange Zones.\nUse the Window menu for normal placement and size.\nThe fixed Zone settings map has its own optional drag editor.</string>
     <string name="zone_empty">Empty</string>
     <string name="zone_ambiguous">Multiple windows</string>
     <string name="zone_cell_description">Zone %1$d: %2$s</string>

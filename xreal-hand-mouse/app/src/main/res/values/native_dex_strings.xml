@@ -11,12 +11,13 @@
     <string name="native_dex_ready_basic">Remote ready · Shizuku needed for window layouts and display tuning</string>
     <string name="native_dex_enable_accessibility">Enable remote control</string>
     <string name="native_dex_allow_overlay">Allow phone remote</string>
-    <string name="native_dex_open_remote">Open remote</string>
-    <string name="native_dex_open_fov">Window layout · DPI / resolution</string>
+    <string name="native_dex_open_remote">Open / restore touchpad overlay</string>
+    <string name="native_dex_open_fov">Advanced layout · resolution / DPI</string>
     <string name="native_dex_open_failed">The remote is not ready yet. Check the DeX connection and permissions, then retry.</string>
     <string name="native_dex_display_details">%1$s · physical output %2$d × %3$d @ %4$.0f Hz</string>
     <string name="native_camera_state">Camera: %1$s</string>
     <string name="native_camera_idle">Camera: idle</string>
     <string name="dex_geometry_changed">DeX size, DPI or work area changed. Read the current layout before applying again.</string>
     <string name="dex_window_command_timeout">Window control timed out. Check the window before trying again.</string>
+    <string name="native_dex_reopen_hint">If the remote is collapsed or missing, use the button below to reopen it.</string>
 </resources>
