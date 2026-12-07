@@ -397,7 +397,7 @@ class RemoteControllerOverlay(
             setPadButtonActive(it, on)
             it.contentDescription = airDescription(on)
         }
-        (padView as? TextView)?.text = padHint()
+        (padView as? TextView)?.let { it.text=padHint();it.contentDescription=padInstructions() }
         headStatusLine?.let { line ->
             val status = headStatusText()
             line.text = status
@@ -1947,18 +1947,10 @@ class RemoteControllerOverlay(
                 else line(less,more)
             }
             sizeLine(AnchorQuickEditor.Axis.BOTH,anchorText("축소 −","Smaller −"),anchorText("확대 +","Larger +"))
-            rows.addView(TextView(context).apply {
-                text=anchorText("탭: 한 단계 · 길게: 가속","Tap: one step · Hold: accelerate")
-                textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.LTGRAY)
-            },LinearLayout.LayoutParams(-1,dp(28)))
+            // Hold guidance lives in the settings info control and button descriptions.
             if(edit.aspect==AnchorPlacement.Aspect.FREE) {
                 sizeLine(AnchorQuickEditor.Axis.WIDTH,anchorText("너비 −","Width −"),anchorText("너비 +","Width +"))
                 sizeLine(AnchorQuickEditor.Axis.HEIGHT,anchorText("높이 −","Height −"),anchorText("높이 +","Height +"))
-            } else {
-                rows.addView(TextView(context).apply {
-                    text=anchorText("가로 폭 기준 · 높이는 비율에 맞춰 자동 조정","Width based · height follows ratio")
-                    textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.LTGRAY)
-                },LinearLayout.LayoutParams(-1,dp(32)))
             }
         }
     }
@@ -2201,6 +2193,8 @@ class RemoteControllerOverlay(
         }
     }
 
+    private var padGuideOpen=false
+
     /** All settings remain reachable by scrolling; rows keep 48 dp touch targets. */
     private fun settingsSheet(): android.widget.ScrollView {
         val rows = try {
@@ -2210,7 +2204,8 @@ class RemoteControllerOverlay(
         val content=LinearLayout(context).apply {
             orientation=LinearLayout.VERTICAL
             rows.forEachIndexed { i,(row,heightDp) ->
-                addView(row,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(heightDp)).apply {
+                addView(row,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    if(heightDp<0) LinearLayout.LayoutParams.WRAP_CONTENT else dp(heightDp)).apply {
                     if(i>0) topMargin=dp(6)
                 })
             }
@@ -2223,6 +2218,15 @@ class RemoteControllerOverlay(
 
     private fun settingsRows(rowDp: Int): List<Pair<View, Int>> = buildList {
         // Common input controls, then explicitly named advanced layout operations.
+        add(settingsAction(anchorText("ⓘ 조작 안내","ⓘ Controls guide")) {
+            padGuideOpen=!padGuideOpen
+            requestRender()
+        } to rowDp)
+        if(padGuideOpen) add(TextView(context).apply {
+            text=padInstructions()+"\n"+anchorText("크기: 짧게 누르기 1%/5%, 길게 누르기 가속. 비율 잠금은 가로 폭 기준.",
+                "Size: tap 1%/5%, hold to accelerate. Locked ratios use width.")
+            textSize=13f;setTextColor(Color.LTGRAY);setPadding(dp(6),dp(8),dp(6),dp(8))
+        } to -2)
         add(cursorToggle() to rowDp)
         add(buttonRow(
             settingsAction(anchorText("커서 중앙","Center cursor")) {
@@ -2642,6 +2646,9 @@ class RemoteControllerOverlay(
     private fun touchpad(): View {
         val pad = TextView(context).apply {
             text = padHint()
+            setCompoundDrawablesWithIntrinsicBounds(0,R.drawable.ic_remote_air,0,0)
+            compoundDrawablePadding=dp(8)
+            contentDescription=padInstructions()
             setTextColor(Color.argb(180, 255, 255, 255))
             textSize = 12f
             gravity = Gravity.CENTER
@@ -2658,8 +2665,18 @@ class RemoteControllerOverlay(
         return pad
     }
 
-    /** Hints for the current cursor mode, gestures and floating controls. */
-    private fun padHint(): String {
+    private fun padHint():String {
+        val mode=if(prefs.airMouse) anchorText("공중 마우스","AIR MOUSE") else "TOUCHPAD"
+        val auto=anchorController?.anchorAutoConfig()?.mode
+        return mode+when(auto) {
+            AnchorAutoPolicy.Mode.LAST -> "\n"+anchorText("자동: 마지막 위치","Auto: last")
+            AnchorAutoPolicy.Mode.SLOTS -> "\n"+anchorText("자동: A/B","Auto: A/B")
+            else -> ""
+        }
+    }
+
+    /** Full guide is explicitly opened from settings rather than printed over the pad. */
+    private fun padInstructions(): String {
         val system = actions.systemCursorActive
         val drag = if (appPrefs.remoteTapDrag) TAP_DRAG_HINT else HOLD_DRAG_HINT
         val railHint = context.getString(R.string.remote_rail_hold_hint)

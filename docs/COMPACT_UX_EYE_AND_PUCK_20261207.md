@@ -1,0 +1,11 @@
+# Compact UI pass — Eye Tools and Puck Wireless Bridge
+
+Scope: integration/eye-tools-puck-compat, original PRs #8/#9 untouched. No change to camera, VPN consent, transport, service ownership, hardware writes or DeX transaction semantics.
+
+- Eye Tools: DeX hero with a local vector illustration and primary touchpad action; independent Layout/DPI and Glasses buttons. Compact truthful status with dot. DeX/accessibility/capture/recording descriptions in info dialogs. Recording paths/details moved behind info, warning/waiting/dropped status remains visible. Preserved all 44 original layout IDs. Voice language, battery and logs collapsed by default; preview/usage retain existing disclosure and frame lifecycle.
+- Settings: explicit 48dp info actions on standard AndroidX preference rows for static hidden summaries. Original switches/list/seekbar and row listeners retained. Other rows keep visible summaries; live values and destructive/storage warnings stay visible. Aura and DPI long guides move behind info; experimental consent, current status, countdown and recovery remain visible.
+- Remote: icon and mode label on actual touch area; auto mode status retained. Full gesture and resize instructions available via settings info disclosure. Touch routing, hold acceleration and anchor geometry unchanged.
+- Bridge: illustrated role selection; single dominant connect/share action; three compact clickable phase tiles; explicit info, settings and troubleshooting. Full stage/status details in info dialog; pairing messages visible. Credentials behind a dedicated secure Wi-Fi info dialog. No credential transfer or service semantics changed. VPN connected is not proof of Internet.
+- CI: original integration runs 47751636575/47751636503 compiled and ran tests but failed minSdk text parsing. Replaced brittle badging SDK check with compiled manifest numeric attributes and retained exact min/target assertions.
+- Physical UI/focus acceptance NOT_RUN: test phone narrow/landscape, Puck focus, large font, screen reader, recycled preference rows, status/permission/error visibility, info and credential dialogs, preview/recording and touchpad guide. No screenshots or hardware claim. Keep draft until both CI and device acceptance.
+

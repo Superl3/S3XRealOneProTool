@@ -160,8 +160,21 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         zoneSection.addView(restoreButton)
         status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         zoneSection.addView(status)
-        tuningSection.addView(text(R.string.fov_tuning_title, 23f))
-        tuningSection.addView(text(R.string.fov_tuning_guide))
+        tuningSection.addView(LinearLayout(this).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(text(R.string.fov_tuning_title,23f),LinearLayout.LayoutParams(0,-2,1f))
+            addView(ImageButton(this@FovZoneSettingsActivity).apply {
+                setImageResource(R.drawable.ic_info)
+                contentDescription=getString(R.string.cd_show_description)
+                setPadding(dp(12),dp(12),dp(12),dp(12))
+                scaleType=ImageView.ScaleType.FIT_CENTER
+                setOnClickListener {
+                    AlertDialog.Builder(this@FovZoneSettingsActivity)
+                        .setTitle(R.string.fov_tuning_title).setMessage(R.string.fov_tuning_guide)
+                        .setPositiveButton(android.R.string.ok,null).show()
+                }
+            },LinearLayout.LayoutParams(dp(48),dp(48)))
+        })
         tuningSection.addView(Button(this).apply {
             text="Aura hardware / IMU / diagnostics"
             setOnClickListener {

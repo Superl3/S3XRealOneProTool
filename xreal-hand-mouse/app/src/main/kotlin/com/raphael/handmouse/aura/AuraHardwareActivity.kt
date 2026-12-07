@@ -75,8 +75,26 @@ class AuraHardwareActivity:AppCompatActivity() {
             setPadding(p,p,p,p)
         }
         fun label(s:String) { body.addView(TextView(this).apply { text=s }) }
-        label("Aura direct hardware / experimental")
-        label("하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다. 이동 중에는 모드 시험을 하지 마세요. 미확정 wide 시험을 떠나거나 시간이 끝나면 같은 연결에서 한 번만 2D 복구를 시도합니다.")
+        fun infoTitle(title:String,description:String) {
+            body.addView(LinearLayout(this).apply {
+                gravity=android.view.Gravity.CENTER_VERTICAL
+                addView(TextView(this@AuraHardwareActivity).apply {
+                    text=title;textSize=19f;setTypeface(null,android.graphics.Typeface.BOLD)
+                },LinearLayout.LayoutParams(0,-2,1f))
+                addView(ImageButton(this@AuraHardwareActivity).apply {
+                    setImageResource(com.raphael.handmouse.R.drawable.ic_info)
+                    contentDescription=title+" 안내"
+                    setPadding(dp(12),dp(12),dp(12),dp(12))
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                    setOnClickListener {
+                        androidx.appcompat.app.AlertDialog.Builder(this@AuraHardwareActivity)
+                            .setTitle(title).setMessage(description).setPositiveButton(android.R.string.ok,null).show()
+                    }
+                },LinearLayout.LayoutParams(dp(48),dp(48)))
+            })
+        }
+        infoTitle("Aura · 화면 모드","하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다. 이동 중에는 모드 시험을 하지 마세요. 미확정 wide 시험을 떠나거나 시간이 끝나면 같은 연결에서 한 번만 2D 복구를 시도합니다.")
+        label("정지 상태에서 시험 · OSD 복구 확인")
         route=Spinner(this).apply {
             adapter=ArrayAdapter(this@AuraHardwareActivity,android.R.layout.simple_spinner_dropdown_item,
                 listOf("NCM (read / experimental write)","ECM (read only)"))
@@ -93,9 +111,9 @@ class AuraHardwareActivity:AppCompatActivity() {
         button("2D / 복구",Action.FLAT)
         button("Ultrawide 시험",Action.WIDE)
         button("3D SBS 시험",Action.SBS)
-        button("안경 추적 모드 / 패널 duty / EDID 상태 읽기",Action.READ_DISPLAY_DETAIL)
-        button("2D Follow 복구 (Spatial Anchor 끈 상태)",Action.RESTORE_FOLLOW)
-        label("패널 duty는 발광 시간 비율이며 패널 밝기가 아닙니다. EDID는 조회만 합니다.")
+        infoTitle("화면 상태","패널 duty는 발광 시간 비율이며 패널 밝기가 아닙니다. EDID는 조회만 합니다. Follow 복구에는 검증된 2D 및 Spatial Anchor 해제가 필요합니다.")
+        button("추적 · Duty · EDID 읽기",Action.READ_DISPLAY_DETAIL)
+        button("2D Follow 복구",Action.RESTORE_FOLLOW)
         button("Spatial Anchor 켜기 (2D 계열)",Action.ANCHOR_ON)
         button("Spatial Anchor 끄기",Action.ANCHOR_OFF)
         keep=Button(this).apply { text="화면 확인 / 유지"; setOnClickListener { start(Action.KEEP) }; minHeight=dp(48) }
@@ -111,15 +129,14 @@ class AuraHardwareActivity:AppCompatActivity() {
             })
             visibility=android.view.View.GONE
         }
-        label("Aura 실제 차광 및 광학 화면 크기 (실험 · 소프트웨어 FX와 독립)")
+        infoTitle("차광 · 광학 크기","Aura 실제 차광과 광학 화면 크기는 실험 기능이며 소프트웨어 FX와 독립입니다. 패널 밝기와 Sideview는 제어 명령 미확인 상태로 물리 OSD를 사용하세요.")
         button("차광 / 화면 크기 상태 읽기",Action.READ_OPTICS)
         button("차광 밝게 −",Action.FILM_CLEARER)
         button("차광 어둡게 +",Action.FILM_DARKER)
         button("안경 화면 크기 −",Action.SCREEN_SMALLER)
         button("안경 화면 크기 +",Action.SCREEN_LARGER)
         button("Ultrawide 재중심화 (눈으로 확인)",Action.RECENTER)
-        label("패널 밝기 및 Sideview: 지원 명령 미확인. 물리 OSD를 사용하세요. 차광은 패널 밝기와 다릅니다.")
-        label("OSD Other에서 읽은 전체 펌웨어 버전 (TCP SW 버전과 별도)")
+        infoTitle("펌웨어","안경 OSD의 Other에서 읽은 전체 버전을 기록합니다. TCP SW 버전과 별개입니다.")
         val firmware=EditText(this).apply {
             hint="16.1.04"; setSingleLine(true)
             setText(prefs.getString("osd",""))

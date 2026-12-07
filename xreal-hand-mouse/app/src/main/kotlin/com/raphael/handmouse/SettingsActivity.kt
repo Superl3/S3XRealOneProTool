@@ -99,7 +99,40 @@ class SettingsActivity : AppCompatActivity() {
                     val tip = pref?.takeIf { it.summaryProvider == null && it.key !in summaryAlwaysVisibleKeys }
                         ?.summary?.takeIf { it.isNotEmpty() }
                     TooltipCompat.setTooltipText(holder.itemView, tip)
-                    if (tip != null) holder.findViewById(android.R.id.summary)?.visibility = View.GONE
+                    // Only standard horizontal rows get a separate information action. Never
+                    // replace the switch, seekbar, list selector or original row click listener.
+                    val row=holder.itemView as? android.widget.LinearLayout
+                    if(row!=null && row.orientation==android.widget.LinearLayout.HORIZONTAL) {
+                        row.findViewWithTag<View>("eye_pref_info")?.let { old ->
+                            (old.parent as? android.view.ViewGroup)?.removeView(old)
+                        }
+                        if(tip!=null) {
+                            val size=(48*row.resources.displayMetrics.density+.5f).toInt()
+                            val pad=(12*row.resources.displayMetrics.density+.5f).toInt()
+                            val info=android.widget.ImageButton(row.context).apply {
+                                tag="eye_pref_info"
+                                setImageResource(R.drawable.ic_info)
+                                imageTintList=android.content.res.ColorStateList.valueOf(
+                                    androidx.core.content.ContextCompat.getColor(context,R.color.hm_text_secondary))
+                                scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+                                setPadding(pad,pad,pad,pad)
+                                setBackgroundResource(android.R.color.transparent)
+                                contentDescription=getString(R.string.cd_show_description)+": "+pref?.title?.toString().orEmpty()
+                                isFocusable=true
+                                isEnabled=true
+                                setOnClickListener {
+                                    androidx.appcompat.app.AlertDialog.Builder(row.context)
+                                        .setTitle(pref?.title).setMessage(tip)
+                                        .setPositiveButton(android.R.string.ok,null).show()
+                                }
+                            }
+                            row.addView(info,android.widget.LinearLayout.LayoutParams(size,size).apply {
+                                gravity=android.view.Gravity.CENTER_VERTICAL
+                            })
+                            holder.findViewById(android.R.id.summary)?.visibility=View.GONE
+                        }
+                    }
+                    // For other row layouts, leave the original summary visible.
                 }
             }
 
