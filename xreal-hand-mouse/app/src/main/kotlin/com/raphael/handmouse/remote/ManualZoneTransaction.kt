@@ -82,6 +82,12 @@ internal class ManualZoneTransaction(
         attempted += before.id
         log("ZONE task="+before.id+" "+before.bounds+" -> "+move.destination)
         call(DexTasks.resizeCommand(before.id,move.destination)) { code,_ ->
+            // A rejected pre-dispatch lease proves this write did not run. Do not attribute
+            // a later externally moved rectangle to this transaction and roll it back.
+            if(code==RemoteShellBridge.COMMAND_NOT_RUN) {
+                rollback("COMMAND_NOT_RUN")
+                return@call
+            }
             fun verify(attempt: Int) {
                 read { after ->
                     val actual=same(after,before)

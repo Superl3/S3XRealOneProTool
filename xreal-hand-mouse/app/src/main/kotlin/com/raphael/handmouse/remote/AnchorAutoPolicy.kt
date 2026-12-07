@@ -100,8 +100,10 @@ internal class AnchorAutoTracker {
         pending.entries.removeAll { (id,c)->now[id]?.component!=c }
         blocked.entries.removeAll { (id,c)->now[id]?.component!=c }
         now.values.filter { it.id !in old }.forEach { pending[it.id]=it.component }
-        val stable=w.tasks.filter { old[it.id]==it && AnchorAutoPolicy.unique(w,it) }
-        return Observation(stable.filter { it.id !in pending && it.id !in blocked },
+        val stable=w.tasks.filter { old[it.id]==it }
+        // Even an ambiguous candidate is consumed once and rejected by policy. Do not
+        // leave it pending until a sibling closes long after the launch.
+        return Observation(stable.filter { it.id !in pending && it.id !in blocked && AnchorAutoPolicy.unique(w,it) },
             stable.filter { pending[it.id]==it.component })
     }
     fun consume(t:DexTasks.Task,preserveMemory:Boolean) {

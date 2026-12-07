@@ -55,6 +55,17 @@ class AnchorAutoPolicyTest {
         tracker.reset()
         assertTrue(tracker.observe(ws(a,b)).candidates.isEmpty())
     }
+    @Test fun ambiguousLaunchIsConsumedAndDoesNotBecomeDelayedAutomaticMove() {
+        val tracker=AnchorAutoTracker()
+        val duplicate=b.copy(component=a.component)
+        tracker.observe(ws(a))
+        tracker.observe(ws(a,duplicate))
+        val fresh=tracker.observe(ws(a,duplicate)).candidates.single()
+        assertNull(AnchorAutoPolicy.newTask(ws(a,duplicate),fresh,AnchorAutoPolicy.Config(AnchorAutoPolicy.Mode.SLOTS),slots,null))
+        tracker.consume(fresh,true)
+        assertTrue(tracker.observe(ws(duplicate)).candidates.isEmpty())
+        assertTrue(tracker.observe(ws(duplicate)).candidates.isEmpty())
+    }
     @Test fun changedGeometryAndReusedIdDoNotTrigger() {
         val tracker=AnchorAutoTracker()
         tracker.observe(ws(a))

@@ -84,6 +84,38 @@ class ManualZoneTransactionTest {
         assertEquals(0,writes)
         assertTrue(result.startsWith("WINDOWS_CHANGED"))
     }
+    @Test fun autoPreflightSeesHiddenTasksAndCanRejectBeforeAnyWrite() {
+        var writes=0
+        var result=""
+        var sawHidden=false
+        val dump="RootTask id=1 displayId=2\n"+
+            "taskId=1: app.a/.A bounds=[0,0][500,500] visible=true\n"+
+            "taskId=2: app.b/.B bounds=[1000,0][1500,500] visible=true\n"+
+            "taskId=3: app.a/.A bounds=[0,0][500,500] visible=false"
+        ManualZoneTransaction(2,"own",listOf(a,b),plan,FovZoneSession(),
+            command={args,cb -> if(args.last()=="am stack list")cb(0,dump) else {writes++;cb(0,"")} },
+            live={true},later={_,_->},log={},
+            preflight={ snapshot -> sawHidden=snapshot.tasks.any { !it.visible }; !sawHidden },
+            complete={status,_->result=status}).run()
+        assertTrue(sawHidden)
+        assertEquals(0,writes)
+        assertTrue(result.startsWith("WINDOWS_CHANGED"))
+    }
+    @Test fun rejectedDispatchNeverReadsOrRestoresExternalBoundsAsOwnWrite() {
+        var reads=0
+        var writes=0
+        var result=""
+        val dump="RootTask id=1 displayId=2\n"+
+            "taskId=1: app.a/.A bounds=[0,0][500,500] visible=true\n"+
+            "taskId=2: app.b/.B bounds=[1000,0][1500,500] visible=true"
+        ManualZoneTransaction(2,"own",listOf(a,b),plan,FovZoneSession(),
+            command={args,cb ->
+                if(args.last()=="am stack list"){reads++;cb(0,dump)}
+                else {writes++;cb(RemoteShellBridge.COMMAND_NOT_RUN,"expired")}
+            },live={true},later={_,_->},log={},complete={status,_->result=status}).run()
+        assertEquals(1,reads);assertEquals(1,writes)
+        assertTrue(result.startsWith("COMMAND_NOT_RUN"))
+    }
     @Test fun changedSnapshotDoesNotMoveAnyWindow() {
         val (status,state)=execute(changed=true)
         assertTrue(status.startsWith("WINDOWS_CHANGED"))

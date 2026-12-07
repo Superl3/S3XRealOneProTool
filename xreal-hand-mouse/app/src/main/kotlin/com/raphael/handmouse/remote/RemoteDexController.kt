@@ -1322,6 +1322,7 @@ class RemoteDexController(
         var finished = false
         var verified: List<DexTasks.Task>? = null
         var lastCensus:List<DexTasks.Task>?=null
+        var autoWriteCompleted=false
         fun live() = !finished && windowMutationBusy && windowMutationEpoch == epoch &&
             selectionProvider() == selection && tuneTarget() == connection &&
             bridge.permissionGranted && fovWorkArea(s) == work && fovDensity(s) == density
@@ -1368,8 +1369,15 @@ class RemoteDexController(
                 check(anchorCommandLease == null)
                 anchorCommandLease = lease
                 try {
-                    bridge.runCommandIf(args,::live) { code,out ->
+                    val firstAutoWrite=autoStart!=null && !autoWriteCompleted && plan.moves.any {
+                        args.contentEquals(DexTasks.resizeCommand(it.task.id,it.destination))
+                    }
+                    // The shell worker evaluates this guard again immediately before dispatch.
+                    // After any real/uncertain write, finish verification/rollback even if the
+                    // user has since touched the pad or disabled auto mode.
+                    bridge.runCommandIf(args,{ live() && (!firstAutoWrite || autoStart?.invoke()==true) }) { code,out ->
                         if (anchorCommandLease === lease) anchorCommandLease = null
+                        if(firstAutoWrite && code!=RemoteShellBridge.COMMAND_NOT_RUN) autoWriteCompleted=true
                         cb(code,out)
                     }
                 } catch (e: Exception) {

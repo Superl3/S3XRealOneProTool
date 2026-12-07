@@ -1843,7 +1843,12 @@ class RemoteControllerOverlay(
             val controller=anchorController
             val config=controller?.anchorAutoConfig() ?: AnchorAutoPolicy.Config()
             rows.addView(TextView(context).apply {
-                text=anchorText("자동 배치 · ","Auto placement · ")+config.profile.name
+                val currentMode=when(config.mode) {
+                    AnchorAutoPolicy.Mode.OFF -> anchorText("끔","Off")
+                    AnchorAutoPolicy.Mode.LAST -> anchorText("마지막 위치","Last")
+                    AnchorAutoPolicy.Mode.SLOTS -> anchorText("A/B 자동","Auto A/B")
+                }
+                text=anchorText("자동 배치 · ","Auto placement · ")+currentMode+" · "+config.profile.name
                 textSize=12f; gravity=Gravity.CENTER;setTextColor(Color.LTGRAY)
             },LinearLayout.LayoutParams(-1,dp(28)))
             line(*AnchorAutoPolicy.Mode.entries.map { mode ->
