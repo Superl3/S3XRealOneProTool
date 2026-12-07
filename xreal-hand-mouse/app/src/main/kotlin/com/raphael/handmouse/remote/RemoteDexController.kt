@@ -181,6 +181,7 @@ class RemoteDexController(
     // A timeout is not proof that a dispatched shell command stopped. Retain the lease on this bridge.
     private var anchorCommandLease: Any? = null
     private val anchorHistory=AnchorUndoHistory()
+    private val anchorEdits=AnchorQuickMemory()
     private val anchorAuto=AnchorAutoTracker()
     private var autoConfig=AnchorAutoStore.config(service)
     private var autoReadBusy=false
@@ -233,7 +234,9 @@ class RemoteDexController(
             val action=AnchorAutoPolicy.newTask(w,task,config,slots,last)
             anchorAuto.consume(task,preserveMemory=last!=null)
             if(action==null)return@readAnchorSnapshot
-            applyAnchorPlacement(w,action,quiet=true) { _,actual ->
+            applyAnchorPlacement(w,action,quiet=true,autoStart={
+                token==autoEpoch && config==autoConfig && panel.autoPlacementAllowed() && padPressAt==null
+            }) { _,actual ->
                 if(token==autoEpoch && config==autoConfig && actual!=null) {
                     actual.tasks.singleOrNull { it.id==task.id }?.let {
                         AnchorAutoStore.remember(service,config.profile,actual,it)
@@ -244,6 +247,8 @@ class RemoteDexController(
         if(!accepted && token==autoEpoch){autoReadBusy=false;anchorAuto.reset()}
     }
     internal fun anchorUndo(w:AnchorWorkspace,id:Int)=anchorHistory.undo(w,id)
+    internal fun anchorEdit(w:AnchorWorkspace,id:Int)=anchorEdits.resolve(w,id)
+    private fun clearAnchorHistory(){anchorHistory.clear();anchorEdits.clear()}
     private var windowMutationEpoch = 0
     private val fovSession = FovZoneSession()
     private class ZonePicker(
@@ -329,6 +334,7 @@ class RemoteDexController(
         if(anchorMenuOpen==open) return
         anchorMenuOpen=open
         resetAnchorAuto() // never reinterpret tasks opened during manual editing as fresh launches
+        if(!open) scheduleAnchorAuto()
         if(open) {
             if(dragging) endDrag()
             recenterGeneration++
@@ -365,7 +371,7 @@ class RemoteDexController(
         }
         if (selection != fovDisplay) {
             resetAnchorAuto()
-            anchorHistory.clear()
+            clearAnchorHistory()
             cancelZonePicker()
             panel.invalidateAnchorMenu()
             if (dragging) endDrag()
@@ -409,7 +415,7 @@ class RemoteDexController(
         autoDestroyed=true
         mainHandler.removeCallbacks(autoTick)
         resetAnchorAuto()
-        anchorHistory.clear()
+        clearAnchorHistory()
         captionMask.stop()
         if (dragging) endDrag()
         stopSystemMouse()
@@ -427,7 +433,7 @@ class RemoteDexController(
      */
     private fun dropShell() {
         resetAnchorAuto()
-        anchorHistory.clear()
+        clearAnchorHistory()
         cancelZonePicker()
         panel.invalidateAnchorMenu()
         displayTuner.detached()
@@ -1102,7 +1108,7 @@ class RemoteDexController(
         if ((fovGeometry != null && fovGeometry != geometry) ||
             (fovHardwareTarget != null && fovHardwareTarget != hardware)) {
             resetAnchorAuto()
-            anchorHistory.clear()
+            clearAnchorHistory()
             cancelZonePicker()
             panel.invalidateAnchorMenu()
             // DPI, dock/cutout insets and work area can change without changing pixel dimensions.
@@ -1232,6 +1238,13 @@ class RemoteDexController(
     internal fun readAnchorWorkspace(complete: (AnchorWorkspace?) -> Unit): Boolean =
         readAnchorSnapshot(interactive=true,complete=complete)
 
+    private fun anchorCensus(snapshot:DexTasks.Snapshot,displayId:Int):List<DexTasks.Task> =
+        snapshot.tasks.filter {
+            it.displayId==displayId && '/' in it.component &&
+                it.component.substringBefore('/')!=service.packageName &&
+                it.component.substringBefore('/')!="com.android.systemui" && !DexTasks.isLauncher(it.component)
+        }.sortedBy { it.id }
+
     private fun readAnchorSnapshot(interactive:Boolean,complete:(AnchorWorkspace?)->Unit):Boolean {
         refreshFovContext()
         val s = bounds() ?: return false
@@ -1261,12 +1274,8 @@ class RemoteDexController(
             if (!live()) { finish(null); return@runCommandIf }
             val snapshot = DexTasks.snapshot(out)
             val tasks = ManualZonePlan.apps(snapshot, s.displayId, service.packageName)
-            val known=snapshot.tasks.filter {
-                it.displayId==s.displayId && '/' in it.component &&
-                    it.component.substringBefore('/')!=service.packageName &&
-                    it.component.substringBefore('/')!="com.android.systemui" && !DexTasks.isLauncher(it.component)
-            }
-            if (code != 0 || !snapshot.completeFor(s.displayId) || (interactive && tasks.isEmpty()) ||
+            val known=anchorCensus(snapshot,s.displayId)
+            if (code != 0 || !snapshot.completeFor(s.displayId) ||
                 known.distinctBy { it.id }.size != known.size || tasks.any { it !in known }) {
                 finish(null); return@runCommandIf
             }
@@ -1285,6 +1294,7 @@ class RemoteDexController(
      * Actual bounds are returned only after the existing transaction verifies every move. */
     internal fun applyAnchorPlacement(workspace: AnchorWorkspace, action: AnchorWorkspace.Action,
                                       quiet:Boolean=false,historyGroup:Any?=null,
+                                      autoStart:(()->Boolean)?=null,
                                       complete: (String, AnchorWorkspace?) -> Unit): Boolean {
         refreshFovContext()
         val s = bounds() ?: return false
@@ -1296,7 +1306,9 @@ class RemoteDexController(
             connection != workspace.target || work != workspace.work || density != workspace.density) return false
         if(action is AnchorWorkspace.Action.Restore &&
             anchorHistory.undo(workspace,action.taskId)!=action) return false
+        if(autoStart?.invoke()==false)return false
         val plan = workspace.plan(action) ?: return false
+        val memoryProfile=autoConfig.profile
         val bridge = shellBridge()
         if (!bridge.permissionGranted) return false
         if (fovDisplay != selection || fovGeometry != (work to density)) {
@@ -1309,6 +1321,7 @@ class RemoteDexController(
         val epoch = ++windowMutationEpoch
         var finished = false
         var verified: List<DexTasks.Task>? = null
+        var lastCensus:List<DexTasks.Task>?=null
         fun live() = !finished && windowMutationBusy && windowMutationEpoch == epoch &&
             selectionProvider() == selection && tuneTarget() == connection &&
             bridge.permissionGranted && fovWorkArea(s) == work && fovDensity(s) == density
@@ -1320,14 +1333,26 @@ class RemoteDexController(
             windowMutationBusy = false
             val actual = verified?.takeIf { message.endsWith("BOUNDS_VERIFIED") }
                 ?.let { verifiedTasks -> workspace.copy(tasks=verifiedTasks,
-                    observed=workspace.observed.filterNot { old -> verifiedTasks.any { it.id==old.id } }+verifiedTasks) }
+                    observed=lastCensus ?: verifiedTasks) }
             if(actual!=null) {
                 anchorHistory.record(workspace,actual,plan,action,historyGroup)
-                // Save only verified moved tasks; never replace a remembered position with
-                // a newly launched app's unverified default rectangle.
-                plan.moves.forEach { m -> actual.tasks.singleOrNull { it.id==m.task.id }?.let {
-                    AnchorAutoStore.remember(service,autoConfig.profile,actual,it)
-                } }
+                // Carry the aspect/anchor lock from generic presets, including auto A/B, to
+                // subsequent manual resizing. Exact last/undo geometry is not re-anchored.
+                for(m in plan.moves) {
+                    val intent=when(action) {
+                        is AnchorWorkspace.Action.PlacePixels -> action.spec
+                        is AnchorWorkspace.Action.Place -> runCatching { AnchorPlacement.pixels(work,action.spec) }.getOrNull()
+                        is AnchorWorkspace.Action.Arrange -> action.slots.filterNotNull().firstOrNull {
+                            runCatching { AnchorPlacement.bounds(work,it)==m.destination }.getOrDefault(false)
+                        }?.let { runCatching { AnchorPlacement.pixels(work,it) }.getOrNull() }
+                        else -> null
+                    }
+                    if(intent!=null) anchorEdits.remember(actual,m.task.id,intent)
+                    else anchorEdits.resolve(actual,m.task.id) // invalidate changed old geometry
+                    actual.tasks.singleOrNull { it.id==m.task.id }?.let {
+                        AnchorAutoStore.remember(service,memoryProfile,actual,it)
+                    }
+                }
             }
             val result = if (anchorCommandLease != null) "$message · shell still pending" else message
             FovZoneUiState.update { it.copy(busy=false,message=result) }
@@ -1354,7 +1379,12 @@ class RemoteDexController(
             },
             live=::live,later={ ms,action -> mainHandler.postDelayed({ action() },ms) },
             log={ android.util.Log.i("DexAnchor",it) },
-            onVerified={ verified=it },complete=::finish).run()
+            onVerified={ verified=it },
+            preflight={ snapshot ->
+                autoStart==null || (autoStart() &&
+                    anchorCensus(snapshot,s.displayId)==workspace.observed.sortedBy { it.id })
+            },
+            onRead={ lastCensus=anchorCensus(it,s.displayId) },complete=::finish).run()
         return true
     }
 

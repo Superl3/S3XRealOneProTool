@@ -25,12 +25,16 @@ internal object AnchorAutoPolicy {
         if(t !in w.tasks || w.tasks.size !in 1..2 || !unique(w,t)) return null
         val others=w.tasks.filter { it.id!=t.id }
         fun free(b:DexTasks.Bounds)=inside(b,w.work) && others.none { overlaps(it.bounds,b) }
-        val to=when(config.mode) {
+        return when(config.mode) {
             Mode.OFF -> null
-            Mode.LAST -> last?.takeIf(::free)
-            Mode.SLOTS -> slots(w,s)?.firstOrNull(::free)
-        } ?: return null
-        return AnchorWorkspace.Action.PlaceBounds(t.id,to)
+            Mode.LAST -> last?.takeIf(::free)?.let { AnchorWorkspace.Action.PlaceBounds(t.id,it) }
+            Mode.SLOTS -> {
+                val available=slots(w,s) ?: return null
+                val to=available.firstOrNull(::free) ?: return null
+                val spec=s.firstOrNull { slot(w,it)==to } ?: return null
+                AnchorWorkspace.Action.Place(t.id,spec)
+            }
+        }
     }
     fun arrange(w:AnchorWorkspace,s:List<AnchorPlacement.Spec?>):ManualZonePlan.Plan? {
         if(w.tasks.size !in 1..2 || s.size!=2) return null

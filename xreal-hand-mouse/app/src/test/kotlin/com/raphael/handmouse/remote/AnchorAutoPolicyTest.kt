@@ -15,8 +15,9 @@ class AnchorAutoPolicyTest {
     @Test fun autoOnlyMovesNewTaskIntoUnoccupiedSlot() {
         val config=AnchorAutoPolicy.Config(AnchorAutoPolicy.Mode.SLOTS)
         val fresh=b.copy(bounds=DexTasks.Bounds(0,0,1920,1020))
-        val action=AnchorAutoPolicy.newTask(ws(a,fresh),fresh,config,slots,null) as AnchorWorkspace.Action.PlaceBounds
-        assertEquals(b.bounds,action.bounds)
+        val action=AnchorAutoPolicy.newTask(ws(a,fresh),fresh,config,slots,null) as AnchorWorkspace.Action.Place
+        assertEquals(AnchorPlacement.Aspect.PORTRAIT,action.spec.aspect)
+        assertEquals(b.bounds,ws(a,fresh).plan(action)!!.moves.single().destination)
         assertEquals(listOf(2),ws(a,fresh).plan(action)!!.moves.map { it.task.id })
         assertNull(AnchorAutoPolicy.newTask(ws(a,fresh),fresh,config,listOf(slots[0],slots[0]),null))
         assertNull(AnchorAutoPolicy.newTask(ws(a,fresh),fresh,config,listOf(slots[0],null),null))

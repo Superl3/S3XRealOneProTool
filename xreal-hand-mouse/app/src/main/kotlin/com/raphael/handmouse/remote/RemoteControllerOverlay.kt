@@ -497,7 +497,6 @@ class RemoteControllerOverlay(
         actions.cancelZonePicker()
         clearZonePickerUi()
         closeAnchorMenu()
-        anchorMemory.clear()
         resetPad()
         orientationTracker.stop()
         root?.let { runCatching { wm.removeView(it) } }
@@ -1598,14 +1597,14 @@ class RemoteControllerOverlay(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val h=anchorHold
-                    if(h?.view===v && (event.pointerCount!=1 || kotlin.math.abs(event.x-h.x)>slop ||
+                    if(h!=null && h.view===v && (event.pointerCount!=1 || kotlin.math.abs(event.x-h.x)>slop ||
                         kotlin.math.abs(event.y-h.y)>slop)) {
                         endAnchorHold();requestRender()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     val h=anchorHold
-                    if(h?.view===v) {
+                    if(h!=null && h.view===v) {
                         val tap=!h.started && event.getPointerId(event.actionIndex)==h.pointer &&
                             event.eventTime-h.at<AnchorHoldResize.DELAY_MS
                         endAnchorHold()
@@ -1629,7 +1628,6 @@ class RemoteControllerOverlay(
     private var anchorWorkspace:AnchorWorkspace?=null
     private var anchorSelected:Int?=null
     private var anchorMessage=""
-    private val anchorMemory=AnchorQuickMemory()
     private fun anchorText(ko:String,en:String)=if(context.resources.configuration.locales[0].language=="ko") ko else en
 
     private fun closeAnchorMenu() {
@@ -1646,7 +1644,6 @@ class RemoteControllerOverlay(
     }
 
     internal fun invalidateAnchorMenu() {
-        anchorMemory.clear()
         if(!anchorMode) return
         closeAnchorMenu()
         mainHandler.post { requestRender() }
@@ -1699,7 +1696,7 @@ class RemoteControllerOverlay(
         val (icon,label,desc)=when(page) {
             WindowEditorPage.PLACE -> Triple(R.drawable.ic_remote_zone,anchorText("위치","Place"),anchorText("앵커 · 전체 · 교환","Anchor, full, swap"))
             WindowEditorPage.SIZE -> Triple(R.drawable.ic_remote_window_size,anchorText("크기","Size"),anchorText("창 폭 · 높이 · 비율","Window width, height, ratio"))
-            WindowEditorPage.PRESETS -> Triple(R.drawable.ic_remote_expand,anchorText("저장","Presets"),anchorText("A/B 배치 프리셋","A/B placement presets"))
+            WindowEditorPage.PRESETS -> Triple(R.drawable.ic_remote_expand,anchorText("저장","Presets"),anchorText("A/B 프리셋 · 자동 배치","A/B presets and auto placement"))
         }
         return railButton(icon,label,desc,{ if(!anchorBusy) {
             anchorPage=page
@@ -1724,10 +1721,6 @@ class RemoteControllerOverlay(
             anchorBusy=false
             anchorApplying=false
             anchorWorkspace=actual
-            if(actual!=null && action is AnchorWorkspace.Action.PlacePixels)
-                anchorMemory.remember(actual,action.taskId,action.spec)
-            if(action==AnchorWorkspace.Action.Swap || action is AnchorWorkspace.Action.Restore ||
-                action is AnchorWorkspace.Action.Arrange || action is AnchorWorkspace.Action.PlaceBounds) anchorMemory.clear()
             if(actual==null) endAnchorHold()
             else if(group!=null && anchorHold===group) {
                 val t=actual.tasks.singleOrNull { it.id==group.taskId }
@@ -1757,7 +1750,7 @@ class RemoteControllerOverlay(
         setPadding(dp(4),dp(4),dp(4),dp(4))
         val w=anchorWorkspace
         val id=anchorSelected
-        val edit=if(w!=null && id!=null) anchorMemory.resolve(w,id) else null
+        val edit=if(w!=null && id!=null) anchorController?.anchorEdit(w,id) else null
         val task=w?.tasks?.singleOrNull { it.id==id }
         fun label(t:DexTasks.Task):String {
             val pkg=t.component.substringBefore('/')
@@ -1769,6 +1762,7 @@ class RemoteControllerOverlay(
             text=if(task!=null && w!=null)
                 "${label(task)} · ${task.bounds.width}×${task.bounds.height} · ${edit?.aspect?.label ?: "?"} · "+
                     anchorText("폭 ","W ")+((100L*task.bounds.width+w.work.width/2)/w.work.width)+"%"
+                else if(w?.tasks?.isEmpty()==true) anchorText("열린 창 없음 · 저장/자동 설정 가능","No windows · presets/auto available")
                 else anchorText("조절할 창 선택","Select a window")
             textSize=12f; gravity=Gravity.CENTER; setTextColor(Color.WHITE)
             maxLines=2; ellipsize=TextUtils.TruncateAt.END
@@ -1806,20 +1800,19 @@ class RemoteControllerOverlay(
         }
         if(w==null) {
             if(!anchorBusy) line(key(anchorText("다시 읽기","Retry read")) { refreshAnchorMenu() })
-            return@apply
+            if(anchorPage!=WindowEditorPage.PRESETS)return@apply
         }
-        if(w.tasks.size<=2) {
+        if(w!=null && w.tasks.size in 1..2) {
             line(*w.tasks.map { t ->
                 key(label(t),label(t)+" #"+t.id,active=t.id==id) { anchorSelected=t.id; anchorMessage=""; requestRender() }
             }.toTypedArray())
-        } else {
+        } else if(w!=null && w.tasks.size>2) {
             line(key(task?.let { label(it)+" #"+it.id } ?: anchorText("미선택","None"),active=task!=null) {},
                 key(anchorText("다음 창","Next")) {
                     val index=task?.let { w.tasks.indexOf(it) } ?: -1
                     anchorSelected=w.tasks[(index+1)%w.tasks.size].id; anchorMessage=""; requestRender()
                 })
         }
-        if(id==null || task==null) return@apply
         if(anchorPage==WindowEditorPage.PRESETS) {
             val profiles=AnchorQuickPolicy.Profile.entries
             val names=listOf("2D","UW","SBS")
@@ -1833,14 +1826,14 @@ class RemoteControllerOverlay(
             line(*(0..1).map { slot ->
                 val spec=profile?.let { AnchorPresetStore.read(context,it,slot) }
                 val name=if(slot==0) "A" else "B"
-                key(anchorText("적용 ","Apply ")+name,enabled=spec!=null) {
-                    if(spec!=null) submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorPlacement.pixels(w.work,spec)))
+                key(anchorText("적용 ","Apply ")+name,enabled=spec!=null && w!=null && id!=null) {
+                    if(spec!=null && w!=null && id!=null) submitAnchor(AnchorWorkspace.Action.Place(id,spec))
                 }
             }.toTypedArray())
             line(*(0..1).map { slot ->
                 val name=if(slot==0) "A" else "B"
-                key(anchorText("저장 ","Save ")+name,enabled=profile!=null && edit!=null) {
-                    if(profile!=null && edit!=null) {
+                key(anchorText("저장 ","Save ")+name,enabled=profile!=null && edit!=null && w!=null) {
+                    if(profile!=null && edit!=null && w!=null) {
                         AnchorPresetStore.write(context,profile,slot,AnchorQuickEditor.toPreset(w.work,edit))
                         anchorMessage=anchorText("저장됨 · 창 변경 없음","Saved · windows unchanged")
                         requestRender()
@@ -1869,7 +1862,7 @@ class RemoteControllerOverlay(
             }.toTypedArray())
             val slots=(0..1).map { slot -> profile?.let { AnchorPresetStore.read(context,it,slot) } }
             val arrange=AnchorWorkspace.Action.Arrange(slots)
-            line(key(anchorText("현재 창 A/B 배치","Arrange current A/B"),enabled=w.plan(arrange)!=null) {
+            line(key(anchorText("현재 창 A/B 배치","Arrange current A/B"),enabled=w?.plan(arrange)!=null) {
                 submitAnchor(arrange)
             })
             line(key(anchorText("상세 설정","Details")) {
@@ -1877,6 +1870,7 @@ class RemoteControllerOverlay(
             })
             return@apply
         }
+        if(w==null || id==null || task==null)return@apply
         if(edit==null) {
             line(key(anchorText("전체","Full")) {
                 submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorPlacement.Pixels(AnchorPlacement.Anchor.FULL,w.work.width,w.work.height)))
@@ -2636,13 +2630,20 @@ class RemoteControllerOverlay(
         val system = actions.systemCursorActive
         val drag = if (appPrefs.remoteTapDrag) TAP_DRAG_HINT else HOLD_DRAG_HINT
         val railHint = context.getString(R.string.remote_rail_hold_hint)
+        val autoHint=anchorController?.anchorAutoConfig()?.let { config ->
+            when(config.mode) {
+                AnchorAutoPolicy.Mode.OFF -> ""
+                AnchorAutoPolicy.Mode.LAST -> "\n"+anchorText("자동: 마지막 위치","Auto: last placement")
+                AnchorAutoPolicy.Mode.SLOTS -> "\n"+anchorText("자동: A/B 슬롯","Auto: A/B slots")
+            }
+        }.orEmpty()
         val airHint = context.getString(R.string.remote_air_hold_hint)
         return when {
             prefs.airMouse -> "공중 마우스 · 폰을 겨누세요\n탭 = 클릭 · 길게 = 드래그" +
                 (if (system) "\n$SYSTEM_TWO_FINGER_HINT" else "") + "\n$THREE_FINGER_HINT\n$airHint"
             system -> "DeX 커서 TOUCHPAD\n$drag\n$SYSTEM_TWO_FINGER_HINT\n$THREE_FINGER_HINT\n$railHint"
             else -> "DeX TOUCHPAD\n$drag\n두 손가락 ↑↓ = 커서 아래 창 스와이프\n$THREE_FINGER_HINT\n$railHint"
-        } + if(anchorController?.anchorMenuAvailable()==true) "\n${context.getString(R.string.remote_pad_menu_hint)}" else ""
+        } + if(anchorController?.anchorMenuAvailable()==true) "\n${context.getString(R.string.remote_pad_menu_hint)}"+autoHint else ""
     }
 
     /** Hands one window touch event of the touchpad to [touchRouter], per contact, at its event time. */

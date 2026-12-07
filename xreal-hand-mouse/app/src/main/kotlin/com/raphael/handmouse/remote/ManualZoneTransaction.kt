@@ -14,6 +14,8 @@ internal class ManualZoneTransaction(
     private val later: (Long,()->Unit)->Unit,
     private val log: (String)->Unit,
     private val onVerified: (List<DexTasks.Task>)->Unit = {},
+    private val preflight: (DexTasks.Snapshot)->Boolean = { true },
+    private val onRead: (DexTasks.Snapshot)->Unit = {},
     private val complete: (String,Set<Int>)->Unit,
 ) {
     private val expected = initial.associateBy { it.id }.toMutableMap()
@@ -45,10 +47,12 @@ internal class ManualZoneTransaction(
             }
         } catch(e: Exception) { finish("COMMAND_ERROR · use Restore if needed") }
     }
-    private fun read(block: (List<DexTasks.Task>?)->Unit) {
+    private fun read(initial:Boolean=false,block: (List<DexTasks.Task>?)->Unit) {
         call(DexTasks.LIST_COMMAND) { code,out ->
             val snapshot=DexTasks.snapshot(out)
-            block(if(code==0 && snapshot.completeFor(displayId))
+            val valid=code==0 && snapshot.completeFor(displayId)
+            if(valid) onRead(snapshot)
+            block(if(valid && (!initial || preflight(snapshot)))
                 ManualZonePlan.apps(snapshot,displayId,ownPackage) else null)
         }
     }
@@ -59,7 +63,7 @@ internal class ManualZoneTransaction(
             tasks.all { expected[it.id]==it }
 
     fun run() {
-        read { tasks ->
+        read(initial=true) { tasks ->
             if (consistent(tasks)) next(0) else rollback("WINDOWS_CHANGED")
         }
     }
