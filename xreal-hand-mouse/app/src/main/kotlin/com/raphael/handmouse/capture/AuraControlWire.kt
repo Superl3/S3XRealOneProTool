@@ -24,7 +24,10 @@ internal object AuraControlWire {
         ANCHOR_GET(10404,false,true),
         FILM_COUNT(10021,false,true), FILM_GET(10022,false,true), FILM_SET(10023,true,true),
         SCREEN_RANGE(10396,false,true), SCREEN_GET(10397,false,true), SCREEN_SET(10398,true,true),
-        RECENTER(10279,true,true)
+        RECENTER(10279,true,true),
+        SPACE_GET(10421,false,true), DUTY_GET(10065,false,true), EDID_GET(10078,false,true),
+        // Only explicit follow recovery, never a hover/scene or EDID mutation.
+        SPACE_FOLLOW(10284,true,true,true)
     }
     data class Reply(val status:Int?,val number:Int?,val text:String?,
                      val valueFloat:Float?=null,val rangeMax:Float?=null) {
@@ -37,6 +40,7 @@ internal object AuraControlWire {
                 size:Float?=null):ByteArray {
         require(transaction>0)
         require(command.booleanSetter==(enabled!=null))
+        require(command!=Command.SPACE_FOLLOW || enabled==true)
         require((command==Command.FILM_SET)==(level!=null))
         require((command==Command.SCREEN_SET)==(size!=null))
         require(level==null || level in 0..15)

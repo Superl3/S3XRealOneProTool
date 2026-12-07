@@ -6,6 +6,20 @@ import com.raphael.handmouse.capture.AuraControlWire
  * is optical proof. No implicit mode chains or repeated mutations. */
 internal object AuraDisplayPolicy {
     enum class Mode { FLAT, ULTRAWIDE, SBS, UNKNOWN }
+    enum class Space { HOVER, FOLLOW }
+    private fun scalar(reply:AuraControlWire.Reply,zeroOmitted:Boolean):Int? =
+        if(reply.success && reply.text==null && reply.valueFloat==null && reply.rangeMax==null)
+            reply.number ?: if(zeroOmitted) 0 else null else null
+    fun space(reply:AuraControlWire.Reply):Space?=when(scalar(reply,true)) {
+        0 -> Space.HOVER; 1 -> Space.FOLLOW; else -> null
+    }
+    fun duty(reply:AuraControlWire.Reply):Int?=scalar(reply,false)?.takeIf { it in 1..100 }
+    fun edidIndex(reply:AuraControlWire.Reply):Int?=scalar(reply,true)?.takeIf { it in 0..255 }
+    fun canRestoreFollow(state:State,space:Space?,matchedTiming:Boolean):Boolean =
+        state.mode==Mode.FLAT && state.anchor==false && space==Space.HOVER && matchedTiming
+    fun canEnterWide(state:State,requested:Mode,matchedTiming:Boolean,unresolved:Boolean):Boolean =
+        requested in setOf(Mode.ULTRAWIDE,Mode.SBS) && state.mode==Mode.FLAT &&
+            state.anchor==false && matchedTiming && !unresolved
     data class State(val stereo:Boolean?, val ultrawide:Boolean?, val anchor:Boolean?) {
         val mode:Mode get()=when {
             stereo==false && ultrawide==false -> Mode.FLAT
@@ -56,6 +70,11 @@ internal object AuraDisplayPolicy {
                      secondMatches:Boolean, sameTiming:Boolean, now:Long, deadline:Long):Boolean =
         expected!=Mode.UNKNOWN && first==expected && second==expected &&
             firstMatches && secondMatches && sameTiming && beforeDeadline(now,deadline)
+
+    /** Trial ownership survives a pause only for an already verified unconfirmed wide mode.
+     * Epoch changes indicate an external/new hardware operation and prohibit automatic writes. */
+    fun sameTrial(generation:Long,trialGeneration:Long,epoch:Long,trialEpoch:Long):Boolean =
+        generation==trialGeneration && epoch==trialEpoch
 
     /** One recovery is allowed only on the original connection with a matched wide readback. */
     fun recovery(currentGeneration:Long, originalGeneration:Long, current:Mode, requested:Mode):Change? =

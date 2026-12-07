@@ -53,14 +53,16 @@ class AuraHardwareActivity:AppCompatActivity() {
     private data class Timing(val id:Int,val modeId:Int,val width:Int,val height:Int,val hz:Float)
     private data class Output(val timing:Timing,val logicalWidth:Int,val logicalHeight:Int,val generation:Long,
                               val on:Boolean,val supported:String)
-    private data class Pending(val generation:Long,val mode:Mode,val timing:Timing,val deadline:Long)
+    private data class Pending(val generation:Long,val mode:Mode,val timing:Timing,val deadline:Long,
+                               val hardwareEpoch:Long)
     private data class Result(val message:String,val pending:Pending?=null)
     private enum class Action(val mode:Mode?=null,val anchor:Boolean?=null) {
         READ, FLAT(Mode.FLAT), WIDE(Mode.ULTRAWIDE), SBS(Mode.SBS),
         ANCHOR_ON(anchor=true), ANCHOR_OFF(anchor=false), KEEP, UNDO,
-        READ_OPTICS, FILM_CLEARER, FILM_DARKER, SCREEN_SMALLER, SCREEN_LARGER, RECENTER;
+        READ_OPTICS, FILM_CLEARER, FILM_DARKER, SCREEN_SMALLER, SCREEN_LARGER, RECENTER,
+        READ_DISPLAY_DETAIL, RESTORE_FOLLOW;
         val optical get()=this in setOf(READ_OPTICS,FILM_CLEARER,FILM_DARKER,SCREEN_SMALLER,SCREEN_LARGER,RECENTER)
-        val reading get()=this==READ || this==READ_OPTICS
+        val reading get()=this==READ || this==READ_OPTICS || this==READ_DISPLAY_DETAIL
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,7 +74,7 @@ class AuraHardwareActivity:AppCompatActivity() {
         }
         fun label(s:String) { body.addView(TextView(this).apply { text=s }) }
         label("Aura direct hardware / experimental")
-        label("하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다. 이동 중에는 모드 시험을 하지 마세요.")
+        label("하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다. 이동 중에는 모드 시험을 하지 마세요. 미확정 wide 시험을 떠나거나 시간이 끝나면 같은 연결에서 한 번만 2D 복구를 시도합니다.")
         route=Spinner(this).apply {
             adapter=ArrayAdapter(this@AuraHardwareActivity,android.R.layout.simple_spinner_dropdown_item,
                 listOf("NCM (read / experimental write)","ECM (read only)"))
@@ -89,6 +91,9 @@ class AuraHardwareActivity:AppCompatActivity() {
         button("2D / 복구",Action.FLAT)
         button("Ultrawide 시험",Action.WIDE)
         button("3D SBS 시험",Action.SBS)
+        button("안경 추적 모드 / 패널 duty / EDID 상태 읽기",Action.READ_DISPLAY_DETAIL)
+        button("2D Follow 복구 (Spatial Anchor 끈 상태)",Action.RESTORE_FOLLOW)
+        label("패널 duty는 발광 시간 비율이며 패널 밝기가 아닙니다. EDID는 조회만 합니다.")
         button("Spatial Anchor 켜기 (2D 계열)",Action.ANCHOR_ON)
         button("Spatial Anchor 끄기",Action.ANCHOR_OFF)
         keep=Button(this).apply { text="화면 확인 / 유지"; setOnClickListener { start(Action.KEEP) }; minHeight=dp(48) }
@@ -130,6 +135,21 @@ class AuraHardwareActivity:AppCompatActivity() {
         status=TextView(this).apply { setTextIsSelectable(true) }
         body.addView(status)
         body.addView(Button(this).apply {
+            text="OSD에서 차광·크기 상태 확인 후 미확정 기록 지우기"
+            setOnClickListener {
+                if(busy || pending!=null || !resumed)return@setOnClickListener
+                androidx.appcompat.app.AlertDialog.Builder(this@AuraHardwareActivity)
+                    .setMessage("실제 OSD로 차광과 화면 크기를 확인했을 때만 기록을 지웁니다. 안경 설정은 변경하지 않습니다.")
+                    .setNegativeButton(android.R.string.cancel,null)
+                    .setPositiveButton(android.R.string.ok) { _,_ ->
+                        if(!busy && pending==null && resumed) {
+                            prefs.edit().remove("manualFilm").remove("manualScreen").commit()
+                            status.text=manualNote()
+                        }
+                    }.show()
+            }
+        })
+        body.addView(Button(this).apply {
             text="장애 진단 (개인 정보/영상 제외)"
             setOnClickListener { status.text=AuraDiagnostics.summary(this@AuraHardwareActivity) }
         })
@@ -152,8 +172,13 @@ class AuraHardwareActivity:AppCompatActivity() {
         resumed=false; lifecycleEpoch++
         handler.removeCallbacks(trialTick)
         if(!busy) {
-            if(pending!=null) status.text="Interrupted. "+manualNote()
-            pending=null; releaseDisplay()
+            // Only a verified pending trial may continue to recover after this Activity leaves.
+            // No new wide request, and never a recovery against a different USB generation.
+            if(pending!=null) start(Action.UNDO,pauseRecovery=true)
+            if(!busy) {
+                if(pending!=null) status.text="Interrupted. "+manualNote()
+                pending=null; releaseDisplay()
+            }
         }
         super.onPause()
     }
@@ -168,6 +193,8 @@ class AuraHardwareActivity:AppCompatActivity() {
             add("이전 제어의 복구 여부 미확인: 안경 OSD에서 2D / Ultrawide 끄기, 필요하면 케이블 재연결. 이전 ID로 자동 복구하지 않습니다.")
         if(prefs.getBoolean("manualAnchor",false))
             add("Spatial Anchor 변경 여부 미확인: 안경 OSD에서 상태를 확인하세요.")
+        if(prefs.getBoolean("manualFollow",false))
+            add("2D Follow 복구 결과 미확인: 안경 OSD에서 확인하고 추적 모드 상태를 다시 읽으세요.")
         prefs.getString("manualFilm",null)?.let { add("전자 차광 변경 여부 미확인. OSD에서 상태를 확인하세요. "+it) }
         prefs.getString("manualScreen",null)?.let { add("화면 크기 변경 여부 미확인. OSD에서 상태를 확인하세요. "+it) }
         if(isEmpty()) add("읽기 전용으로 시작합니다. 실제 기기 검증 전 기능은 실험용입니다.")
@@ -219,15 +246,16 @@ class AuraHardwareActivity:AppCompatActivity() {
                     "\nDeX logical width is capped: check MultiStar high resolutions and existing size reset trial."
                 else "") } ?: "\nNo unique Aura display observed")
     }
-    private fun start(action:Action) {
-        if(!resumed || busy) return
+    private fun start(action:Action,pauseRecovery:Boolean=false) {
+        if((!resumed && !pauseRecovery) || busy) return
+        if(pauseRecovery && (action!=Action.UNDO || pending==null || !ownsDisplay)) return
         val saved=pending
         if(saved!=null && action!=Action.KEEP && action!=Action.UNDO) return
         if(saved==null && (action==Action.KEEP || action==Action.UNDO)) return
         if(action==Action.KEEP && saved!=null && !AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),saved.deadline)) {
             start(Action.UNDO); return
         }
-        val writing=action.mode!=null || action.anchor!=null || action==Action.UNDO ||
+        val writing=action.mode!=null || action.anchor!=null || action==Action.UNDO || action==Action.RESTORE_FOLLOW ||
             (action.optical && !action.reading)
         val kind=if(route.selectedItemPosition==0) AuraLinkPolicy.Kind.NCM else AuraLinkPolicy.Kind.ECM
         if(writing && (kind!=AuraLinkPolicy.Kind.NCM || !experimental.isChecked)) {
@@ -244,7 +272,8 @@ class AuraHardwareActivity:AppCompatActivity() {
             return
         }
         val connection=runCatching { manager.refresh() }.getOrNull()
-        if(connection==null || !connection.attached || saved!=null && saved.generation!=connection.generation) {
+        if(connection==null || !connection.attached || saved!=null &&
+            !AuraDisplayPolicy.sameTrial(connection.generation,saved.generation,AuraHardwareGate.modeEpoch.get(),saved.hardwareEpoch)) {
             AuraHardwareGate.controlBusy.set(false); pending=null; releaseDisplay()
             status.text="USB generation changed or Aura unavailable. "+manualNote(); refreshButtons(); return
         }
@@ -254,7 +283,7 @@ class AuraHardwareActivity:AppCompatActivity() {
         val token=lifecycleEpoch
         Thread({
             val result=try {
-                AuraHardwareSession(manager,kind,{ resumed && lifecycleEpoch==token },connection.generation).use { session ->
+                AuraHardwareSession(manager,kind,{ pauseRecovery || resumed && lifecycleEpoch==token },connection.generation).use { session ->
                     execute(action,saved,session)
                 }
             } catch(e:Exception) {
@@ -263,10 +292,10 @@ class AuraHardwareActivity:AppCompatActivity() {
             } finally { AuraHardwareGate.controlBusy.set(false) }
             runOnUiThread {
                 busy=false
-                pending=if(resumed && lifecycleEpoch==token && !isDestroyed) result.pending else null
+                pending=if(!pauseRecovery && resumed && lifecycleEpoch==token && !isDestroyed) result.pending else null
                 if(pending==null) releaseDisplay()
                 if(!isDestroyed) {
-                    status.text=if(lifecycleEpoch==token) result.message else "Interrupted. "+manualNote()
+                    status.text=if(pauseRecovery || lifecycleEpoch==token) result.message else "Interrupted. "+manualNote()
                     refreshButtons()
                 }
             }
@@ -287,6 +316,52 @@ class AuraHardwareActivity:AppCompatActivity() {
         val baseline=output()
         val summary=report(before,sw,session.generation)
         if(action==Action.READ) return Result(summary+"\n"+manualNote())
+        if(action==Action.READ_DISPLAY_DETAIL) {
+            val space=runCatching { session.readSpace() }.getOrNull()
+            val duty=runCatching { session.readDuty() }.getOrNull()
+            val edid=runCatching { session.readEdidIndex() }.getOrNull()
+            val again=runCatching { session.state() }.getOrNull()
+            val actual=output()
+            val stable=session.current() && again?.mode==before.mode && actual?.timing==baseline?.timing &&
+                matches(before.mode,actual)
+            if(stable && before.mode==Mode.FLAT && space==AuraDisplayPolicy.Space.FOLLOW &&
+                again?.anchor==false && session.readSpace()==space)
+                prefs.edit().putBoolean("manualFollow",false).commit()
+            return Result(summary+"\nSpace="+(if(stable) space ?: "unknown" else "unverified")+
+                "\nPanel duty="+(if(stable && duty!=null) "$duty%" else "unknown")+
+                " (not brightness)\nEDID index="+(if(stable) edid ?: "unknown" else "unknown")+
+                " (read only)\n"+manualNote())
+        }
+        if(action==Action.RESTORE_FOLLOW) {
+            val space=session.readSpace()
+            if(!AuraDisplayPolicy.canRestoreFollow(before,space,matches(Mode.FLAT,baseline)))
+                return Result("Follow recovery requires verified 2D, anchor off and actual Hover readback. No write.\n"+summary)
+            val confirmed=session.state()
+            check(session.current() && confirmed==before && output()?.timing==baseline?.timing &&
+                session.readSpace()==space)
+            check(prefs.edit().putBoolean("manualFollow",true).commit())
+            AuraHardwareGate.modeEpoch.incrementAndGet()
+            session.restoreFollow()
+            // Upstream observed a blank output when another mode request followed too soon.
+            // Keep the same display mutation gate for a conservative five-second settling window.
+            Thread.sleep(5000)
+            val first=session.state()
+            val firstOutput=output()
+            val firstSpace=session.readSpace()
+            Thread.sleep(300)
+            val second=session.state()
+            val secondOutput=output()
+            val ok=session.current() && first.mode==Mode.FLAT && second.mode==Mode.FLAT &&
+                first.anchor==false && second.anchor==false &&
+                firstSpace==AuraDisplayPolicy.Space.FOLLOW && session.readSpace()==firstSpace &&
+                matches(Mode.FLAT,firstOutput) && matches(Mode.FLAT,secondOutput) &&
+                firstOutput?.timing==secondOutput?.timing
+            if(ok) prefs.edit().putBoolean("manualFollow",false).commit()
+            AuraDiagnostics.hardware(this,action.name,session.generation,Mode.FLAT,second.mode,
+                if(ok) AuraDiagnostics.Outcome.VERIFIED else AuraDiagnostics.Outcome.UNVERIFIED)
+            return Result(if(ok) "2D Follow readback verified. Confirm the picture and tracking in the glasses."
+                else "Follow recovery unverified. No retry. "+manualNote())
+        }
         if(action.optical) return executeOptical(action,session,before,baseline,summary)
         if(action==Action.KEEP) {
             check(saved!=null && saved.generation==session.generation && before.mode==saved.mode &&
@@ -312,10 +387,18 @@ class AuraHardwareActivity:AppCompatActivity() {
                 "\n"+report(after,sw,session.generation))
         }
         val requested=action.mode ?: Mode.FLAT
-        if(requested!=Mode.FLAT && before.mode==Mode.FLAT && !matches(Mode.FLAT,baseline))
-            return Result("Wide mode trial requires a verified 2D starting display.\n"+summary)
-        if(requested==Mode.SBS && before.mode!=Mode.SBS && before.anchor!=false)
-            return Result("Turn Spatial Anchor off and verify its readback before SBS.\n"+summary)
+        if(requested!=Mode.FLAT && before.mode!=requested &&
+            !AuraDisplayPolicy.canEnterWide(before,requested,matches(Mode.FLAT,baseline),
+                prefs.getBoolean("manual2d",false) || prefs.getBoolean("manualFollow",false)))
+            return Result("Wide mode trial requires verified 2D, Spatial Anchor off, and no unresolved recovery.\n"+summary+"\n"+manualNote())
+        if(requested==Mode.FLAT && before.mode==Mode.ULTRAWIDE && before.anchor!=false)
+            return Result("Turn Spatial Anchor off and verify it before leaving Ultrawide. No write.\n"+summary+"\n"+manualNote())
+        if(requested==Mode.SBS && before.mode==Mode.FLAT) {
+            // Do not issue SBS immediately after Ultrawide left its own hover mode enabled.
+            // A missing getter is not proof of Follow; stay conservative.
+            if(session.readSpace()!=AuraDisplayPolicy.Space.FOLLOW)
+                return Result("SBS requires verified Follow in 2D. Use explicit Follow recovery if Hover is reported.\n"+summary)
+        }
         val change=if(action==Action.UNDO) {
             check(saved!=null)
             if(before.mode==Mode.FLAT && matches(Mode.FLAT,baseline)) {
@@ -339,7 +422,8 @@ class AuraHardwareActivity:AppCompatActivity() {
                 prefs.edit().putBoolean("manual2d",false).apply()
                 return Result("2D readback and Android timing matched. Optical confirmation still required.\n"+detail)
             }
-            val trial=Pending(session.generation,requested,actual.timing,SystemClock.elapsedRealtime()+15_000)
+            val trial=Pending(session.generation,requested,actual.timing,SystemClock.elapsedRealtime()+15_000,
+                AuraHardwareGate.modeEpoch.get())
             return Result("Wide mode readback and stable Android timing matched. Confirm the visible picture within 15 seconds. "+
                 "If no confirmation, one same-USB-generation 2D recovery is attempted.\n"+detail,trial)
         }
@@ -372,6 +456,10 @@ class AuraHardwareActivity:AppCompatActivity() {
         }
         if(before.mode==Mode.UNKNOWN || !matches(before.mode,baseline))
             return Result("Verified current hardware mode/timing required. No write.\n"+summary)
+        // Never overwrite an unresolved optical recovery note with another speculative write.
+        if((action==Action.FILM_CLEARER || action==Action.FILM_DARKER) && prefs.contains("manualFilm") ||
+            (action==Action.SCREEN_SMALLER || action==Action.SCREEN_LARGER) && prefs.contains("manualScreen"))
+            return Result("Previous optical change unverified. Confirm the physical OSD and clear the recovery note first.\n"+manualNote())
         fun stillSameMode():Boolean {
             val now=session.state()
             val actual=output()

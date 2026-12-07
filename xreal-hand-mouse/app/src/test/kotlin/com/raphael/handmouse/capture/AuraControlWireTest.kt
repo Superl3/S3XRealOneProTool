@@ -22,6 +22,18 @@ class AuraControlWireTest {
         assertArrayEquals(hex("27 82 00 00 00 06 80 00 00 03 1a 00"),
             w.request(AuraControlWire.Command.RGB_STOP, 3))
     }
+    @Test fun displayDiagnosticsAreReadOnlyAndFollowCannotRequestHover() {
+        assertArrayEquals(hex("28 b5 00 00 00 06 80 00 00 01 1a 00"),
+            w.request(AuraControlWire.Command.SPACE_GET,1))
+        assertArrayEquals(hex("27 51 00 00 00 06 80 00 00 01 1a 00"),
+            w.request(AuraControlWire.Command.DUTY_GET,1))
+        assertArrayEquals(hex("28 2c 00 00 00 08 80 00 00 01 1a 02 08 01"),
+            w.request(AuraControlWire.Command.SPACE_FOLLOW,1,enabled=true))
+        assertThrows(IllegalArgumentException::class.java) {
+            w.request(AuraControlWire.Command.SPACE_FOLLOW,1,enabled=false)
+        }
+        assertFalse(AuraControlWire.Command.EDID_GET.mutation)
+    }
     @Test fun typedOpticalPacketsAndStrictFloatReplies() {
         assertArrayEquals(hex("27 27 00 00 00 08 80 00 00 01 1a 02 08 04"),
             w.request(AuraControlWire.Command.FILM_SET,1,level=4))

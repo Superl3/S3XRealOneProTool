@@ -23,8 +23,15 @@ internal class AuraHardwareSession(
     fun current():Boolean=active() && manager.refresh().generation==generation && lease.current()
     private fun call(command:AuraControlWire.Command,enabled:Boolean?=null,level:Int?=null,size:Float?=null):ByteArray {
         check(current()) { "Connection changed" }
-        val body=AuraControlWire.exchange(lease.socket.getInputStream(),lease.socket.getOutputStream(),command,++tx,
-            timeoutMs=1800,enabled=enabled,level=level,size=size)
+        val body=try {
+            AuraControlWire.exchange(lease.socket.getInputStream(),lease.socket.getOutputStream(),command,++tx,
+                timeoutMs=1800,enabled=enabled,level=level,size=size)
+        } catch(e:Exception) {
+            // A partial frame/timeout leaves the stream framing unknowable. No subsequent RPC
+            // (including a recovery write) may reuse this transport.
+            lease.close()
+            throw e
+        }
         check(current()) { "Connection changed during exchange" }
         return body
     }
@@ -35,6 +42,14 @@ internal class AuraHardwareSession(
         bool(AuraControlWire.Command.ULTRAWIDE_STATE),bool(AuraControlWire.Command.ANCHOR_GET))
     private fun writable() {
         check(current() && lease.route.address.kind==AuraLinkPolicy.Kind.NCM) { "Writes require the current NCM route" }
+    }
+    fun readSpace():AuraDisplayPolicy.Space? = AuraDisplayPolicy.space(
+        AuraControlWire.parse(call(AuraControlWire.Command.SPACE_GET)))
+    fun readDuty():Int? = AuraDisplayPolicy.duty(AuraControlWire.parse(call(AuraControlWire.Command.DUTY_GET)))
+    fun readEdidIndex():Int? = AuraDisplayPolicy.edidIndex(AuraControlWire.parse(call(AuraControlWire.Command.EDID_GET)))
+    fun restoreFollow() {
+        writable()
+        check(AuraControlWire.parse(call(AuraControlWire.Command.SPACE_FOLLOW,enabled=true)).accepted)
     }
     fun readFilm():AuraOpticalPolicy.Film? = AuraOpticalPolicy.film(
         AuraControlWire.parse(call(AuraControlWire.Command.FILM_COUNT)),
