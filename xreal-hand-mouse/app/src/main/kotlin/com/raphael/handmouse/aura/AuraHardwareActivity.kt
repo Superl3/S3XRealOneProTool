@@ -374,8 +374,9 @@ class AuraHardwareActivity:AppCompatActivity() {
             return Result("Verified current hardware mode/timing required. No write.\n"+summary)
         fun stillSameMode():Boolean {
             val now=session.state()
-            return session.current() && now.mode==before.mode && matches(before.mode,output()) &&
-                output()?.timing==baseline?.timing
+            val actual=output()
+            return session.current() && now.mode==before.mode && matches(before.mode,actual) &&
+                actual?.timing==baseline?.timing
         }
         fun outcome(ok:Boolean) {
             AuraDiagnostics.hardware(this,action.name,session.generation,before.mode,before.mode,
@@ -390,7 +391,7 @@ class AuraHardwareActivity:AppCompatActivity() {
                 check(prefs.edit().putString("manualFilm","Previous level ${old.current} of ${old.count}").commit())
                 session.setFilm(next)
                 val after=session.readFilm()
-                val ok=after?.count==old.count && after.current==next && stillSameMode()
+                val ok=after!=null && after.count==old.count && after.current==next && stillSameMode()
                 if(ok) prefs.edit().remove("manualFilm").apply()
                 outcome(ok)
                 Result(if(ok) "Film readback: $next / ${old.count-1}. Check actual transmittance."

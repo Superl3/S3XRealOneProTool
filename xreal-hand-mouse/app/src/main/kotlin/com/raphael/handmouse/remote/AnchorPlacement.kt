@@ -23,9 +23,10 @@ internal object AnchorPlacement {
     data class Pixels(val anchor:Anchor,val width:Int,val height:Int,val aspect:Aspect=Aspect.FREE) {
         init { require(width>0 && height>0) }
     }
-    fun bounds(work:DexTasks.Bounds,spec:Spec):DexTasks.Bounds = bounds(work,Pixels(spec.anchor,
+    fun pixels(work:DexTasks.Bounds,spec:Spec):Pixels = Pixels(spec.anchor,
         (work.width.toLong()*spec.widthPercent/100).toInt().coerceAtLeast(1),
-        (work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1),spec.aspect))
+        (work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1),spec.aspect)
+    fun bounds(work:DexTasks.Bounds,spec:Spec):DexTasks.Bounds = bounds(work,pixels(work,spec))
 
     fun bounds(work:DexTasks.Bounds,spec:Pixels):DexTasks.Bounds {
         require(work.width>0 && work.height>0)

@@ -1532,6 +1532,9 @@ class RemoteControllerOverlay(
     private val anchorController get()=actions as? RemoteDexController
     private var anchorMode=false
     private var anchorSizePage=false
+    private var anchorPresetPage=false
+    private var anchorStep=5
+    private var anchorProfile:AnchorQuickPolicy.Profile?=null
     private var anchorBusy=false
     private var anchorToken=0
     private var anchorWorkspace:AnchorWorkspace?=null
@@ -1563,7 +1566,7 @@ class RemoteControllerOverlay(
         resetPad()
         actions.endDrag()
         settingsOpen=false
-        anchorMode=true; anchorSizePage=sizePage; anchorBusy=true
+        anchorMode=true; anchorSizePage=sizePage; anchorPresetPage=false; anchorBusy=true
         anchorWorkspace=null; anchorSelected=null
         anchorMessage=anchorText("실제 창 확인 중","Reading real windows")
         val token=++anchorToken
@@ -1589,14 +1592,17 @@ class RemoteControllerOverlay(
         if(size) R.drawable.ic_remote_window_size else R.drawable.ic_remote_zone,
         if(size) anchorText("크기","Size") else anchorText("위치","Place"),
         if(size) anchorText("창 크기 / 비율","Window size / ratio") else anchorText("창 앵커","Window anchor"),
-        { if(!anchorBusy) { anchorSizePage=size; requestRender() } }).apply {
-            if(anchorSizePage==size) background=rounded(Color.rgb(47,95,137),12f)
+        { if(!anchorBusy) { anchorSizePage=size; anchorPresetPage=false; requestRender() } }).apply {
+            if(!anchorPresetPage && anchorSizePage==size) background=rounded(Color.rgb(47,95,137),12f)
             isEnabled=!anchorBusy
         }
-    private fun anchorRailMore():View=railButton(R.drawable.ic_remote_expand,anchorText("상세","More"),
-        anchorText("프리셋 및 상세 배치","Presets and detailed placement"),{
-            if(!anchorBusy) { closeAnchorMenu(); requestRender(); actions.openAnchorPlacement() }
-        }).apply { isEnabled=!anchorBusy }
+    private fun anchorRailMore():View=railButton(R.drawable.ic_remote_expand,anchorText("프리셋","Preset"),
+        anchorText("빠른 프리셋 및 상세 배치","Quick presets and detailed placement"),{
+            if(!anchorBusy) { anchorPresetPage=true; requestRender() }
+        }).apply {
+            if(anchorPresetPage) background=rounded(Color.rgb(47,95,137),12f)
+            isEnabled=!anchorBusy
+        }
 
     private fun submitAnchor(action:AnchorWorkspace.Action) {
         val w=anchorWorkspace ?: return
@@ -1677,6 +1683,38 @@ class RemoteControllerOverlay(
                     anchorSelected=w.tasks[(w.tasks.indexOf(task)+1)%w.tasks.size].id; requestRender()
                 })
         }
+        if(anchorPresetPage) {
+            val profiles=AnchorQuickPolicy.Profile.entries
+            val names=listOf("2D","UW","SBS")
+            line(*profiles.mapIndexed { i,profile ->
+                key(names[i],anchorText("저장 프로필 선택 · 모드 변경 없음","Select saved profile; no mode switch"),
+                    active=anchorProfile==profile) {
+                    anchorProfile=profile; anchorMessage=""; requestRender()
+                }
+            }.toTypedArray())
+            val profile=anchorProfile
+            line(*(0..1).map { slot ->
+                val spec=profile?.let { AnchorPresetStore.read(context,it,slot) }
+                val name=if(slot==0) "A" else "B"
+                key(anchorText("적용 ","Apply ")+name,enabled=spec!=null) {
+                    if(spec!=null) submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorPlacement.pixels(w.work,spec)))
+                }
+            }.toTypedArray())
+            line(*(0..1).map { slot ->
+                val name=if(slot==0) "A" else "B"
+                key(anchorText("저장 ","Save ")+name,enabled=profile!=null && edit!=null) {
+                    if(profile!=null && edit!=null) {
+                        AnchorPresetStore.write(context,profile,slot,AnchorQuickEditor.toPreset(w.work,edit))
+                        anchorMessage=anchorText("저장됨 · 창 변경 없음","Saved · windows unchanged")
+                        requestRender()
+                    }
+                }
+            }.toTypedArray())
+            line(key(anchorText("상세 설정","Details")) {
+                closeAnchorMenu(); requestRender(); actions.openAnchorPlacement()
+            })
+            return@apply
+        }
         if(edit==null) {
             line(key(anchorText("전체","Full")) {
                 submitAnchor(AnchorWorkspace.Action.PlacePixels(id,AnchorPlacement.Pixels(AnchorPlacement.Anchor.FULL,w.work.width,w.work.height)))
@@ -1708,8 +1746,13 @@ class RemoteControllerOverlay(
                     active=edit.aspect==ratio) { place(AnchorQuickEditor.aspect(edit,ratio)) }
             }.toTypedArray())
             fun sizeLine(axis:AnchorQuickEditor.Axis,minus:String,plus:String,enabled:Boolean=true) {
-                line(key(minus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,-1)) },
-                    key(plus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,1)) })
+                val less=key(minus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,-1,anchorStep)) }
+                val more=key(plus,enabled=enabled) { place(AnchorQuickEditor.resize(w.work,edit,axis,1,anchorStep)) }
+                if(axis==AnchorQuickEditor.Axis.BOTH)
+                    line(less,key("$anchorStep%",anchorText("조절 간격 1% / 5%","Step 1% / 5%")) {
+                        anchorStep=if(anchorStep==5) 1 else 5; requestRender()
+                    },more)
+                else line(less,more)
             }
             sizeLine(AnchorQuickEditor.Axis.BOTH,anchorText("축소 −","Smaller −"),anchorText("확대 +","Larger +"))
             val free=edit.aspect==AnchorPlacement.Aspect.FREE
@@ -1989,8 +2032,13 @@ class RemoteControllerOverlay(
         add(buttonRow(
             settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
             settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
-            settingsLink(R.string.aura_direct_hardware_quick) { anchorController?.openAuraHardwareSettings() },
         ) to rowDp)
+        if(anchorController?.anchorMenuAvailable()==true) {
+            add(settingsLink(R.string.aura_direct_hardware_quick) {
+                if(anchorController?.openAuraHardwareSettings()!=true)
+                    Toast.makeText(context,anchorText("Aura 연결 또는 제어 상태 확인","Check Aura connection or busy state"),Toast.LENGTH_SHORT).show()
+            } to rowDp)
+        }
         val touchpad = speedButton(SpeedControl.TOUCHPAD, prefs.pointerSpeed)
         val airMouse = speedButton(SpeedControl.AIR_MOUSE, prefs.airSensitivity)
         add(buttonRow(touchpad, airMouse) to rowDp)

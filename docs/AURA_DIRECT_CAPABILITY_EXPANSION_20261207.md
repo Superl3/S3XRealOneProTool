@@ -31,3 +31,7 @@ Base: 777ffdd252a0d65b34508c0fb4e72be8cd1edb2f. Target: Galaxy S25 Edge + XREAL 
 - JDK 17, Gradle 8.14, Android SDK; testDebugUnitTest assembleDebug: BUILD SUCCESSFUL. 107 suites; 745 tests, 742 passed, 3 skipped, 0 failures, 0 errors. Initial Windows Gradle worker startup failed on inherited PATH quoting; rerun with process-local sanitized PATH passed. No machine settings changed.
 - Debug APK SHA-256: ffaa9ffcf330c44da5d32752dcaee0b4e20ea16ddfa76affff10e72dea5fd1d0; signer certificate SHA-256: dee8e80a12db624063c399a96536bfde366ec0211c51d824479f480e2f38d678. Installed APK signing compatibility remains unverified.
 - Full always uses the entire work area; Center at 100% width/height and 16:9 selects the largest aspect-constrained fit.
+
+## Phase 2 continuation
+
+See [click-first direct remote and optical control](AURA_DIRECT_PHASE2_CLICK_REMOTE_20261207.md) for the newer implementation, evidence boundaries and acceptance matrix. Historical results above apply only to the original baseline.

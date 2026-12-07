@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -19,7 +18,6 @@ import com.raphael.handmouse.R
 internal object AnchorPlacementDialog {
     fun show(context: Context, initial: AnchorWorkspace,
              apply: (AnchorWorkspace,AnchorWorkspace.Action,(String,AnchorWorkspace?)->Unit)->Boolean): AlertDialog {
-        val prefs=context.getSharedPreferences("dex_anchor_placement",Context.MODE_PRIVATE)
         val korean=context.resources.configuration.locales[0].language=="ko"
         fun tr(ko:String,en:String)=if(korean) ko else en
         fun dp(n:Int)=(n*context.resources.displayMetrics.density+.5f).toInt()
@@ -28,18 +26,8 @@ internal object AnchorPlacementDialog {
         var profile=AnchorQuickPolicy.Profile.FLAT
         var slot=0
         var busy=false
-        fun load():AnchorPlacement.Spec {
-            val key=AnchorQuickPolicy.key(profile,slot)
-            val fallback=AnchorQuickPolicy.defaultSpec
-            // Migrate only the old default 2D/A intent; never infer the actual hardware mode.
-            val legacy=profile==AnchorQuickPolicy.Profile.FLAT && slot==0 && !prefs.contains("$key.anchor")
-            val prefix=if(legacy) "" else "$key."
-            val a=runCatching { AnchorPlacement.Anchor.valueOf(prefs.getString(prefix+"anchor",fallback.anchor.name)!!) }
-                .getOrDefault(fallback.anchor)
-            return AnchorPlacement.Spec(a,prefs.getInt(prefix+"width",fallback.widthPercent).coerceIn(1,100),
-                prefs.getInt(prefix+"height",fallback.heightPercent).coerceIn(1,100),
-                AnchorPlacement.Aspect.stored(prefs.getString(prefix+"ratio",null),prefs.getBoolean(prefix+"aspect",fallback.wide16x9)))
-        }
+        fun load():AnchorPlacement.Spec =
+            AnchorPresetStore.read(context,profile,slot) ?: AnchorQuickPolicy.defaultSpec
         var spec=load()
         val body=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,dp(12),dp(12)) }
         val status=TextView(context).apply { text=tr("실제 DeX 창을 선택하세요. 흰 윤곽: 현재, 파란 윤곽: 요청.",
@@ -156,10 +144,7 @@ internal object AnchorPlacementDialog {
             minHeight=dp(48)
             setOnClickListener {
                 if(busy) return@setOnClickListener
-                val key=AnchorQuickPolicy.key(profile,slot)
-                prefs.edit().putString("$key.anchor",spec.anchor.name)
-                    .putInt("$key.width",spec.widthPercent).putInt("$key.height",spec.heightPercent)
-                    .putString("$key.ratio",spec.aspect.name).putBoolean("$key.aspect",spec.wide16x9).apply()
+                AnchorPresetStore.write(context,profile,slot,spec)
                 status.text=tr("프리셋 저장됨 (창 변경 없음)","Preset saved; windows unchanged")
             }
         }

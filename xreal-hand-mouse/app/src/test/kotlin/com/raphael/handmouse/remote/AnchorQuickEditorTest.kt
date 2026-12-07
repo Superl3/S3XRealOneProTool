@@ -62,6 +62,20 @@ class AnchorQuickEditorTest {
         memory.remember(w,1,intent)
         assertEquals(Aspect.FREE,memory.resolve(w.copy(target=target.copy(usbGeneration=4)),1)?.aspect)
     }
+    @Test fun preciseStepAndPortablePortraitPreset() {
+        val p=Pixels(Anchor.RIGHT,500,600,Aspect.FREE)
+        val fine=AnchorQuickEditor.resize(work,p,AnchorQuickEditor.Axis.WIDTH,1,1)
+        val coarse=AnchorQuickEditor.resize(work,p,AnchorQuickEditor.Axis.WIDTH,1,5)
+        assertEquals(19,fine.width-p.width)
+        assertEquals(96,coarse.width-p.width)
+        assertEquals(work.right,AnchorPlacement.bounds(work,fine).right)
+        assertEquals(p.height,fine.height)
+        val portrait=AnchorQuickEditor.toPreset(work,p.copy(aspect=Aspect.PORTRAIT))
+        assertEquals(Anchor.RIGHT,portrait.anchor)
+        assertEquals(Aspect.PORTRAIT,portrait.aspect)
+        assertEquals(26,portrait.widthPercent)
+        assertEquals(59,portrait.heightPercent)
+    }
     @Test fun fullAndExplicitReturnToAnchor() {
         val full=Pixels(Anchor.FULL,work.width,work.height)
         val moved=AnchorQuickEditor.move(work,full,Anchor.TOP_LEFT)

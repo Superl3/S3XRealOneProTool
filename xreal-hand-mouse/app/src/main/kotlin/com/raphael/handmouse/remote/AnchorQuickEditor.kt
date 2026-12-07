@@ -17,20 +17,30 @@ internal object AnchorQuickEditor {
     fun aspect(current:Pixels,aspect:Aspect):Pixels =
         current.copy(anchor=if(current.anchor==Anchor.FULL) Anchor.CENTER else current.anchor,aspect=aspect)
 
-    /** Five percent of work area per click; a locked aspect scales uniformly around the anchor.
-     * No minimum is invented beyond a valid positive rectangle. Actual Android clamp is read back. */
-    fun resize(work:DexTasks.Bounds,current:Pixels,axis:Axis,direction:Int):Pixels {
+    /** Presets are portable size intentions, not raw coordinates or task IDs. */
+    fun toPreset(work:DexTasks.Bounds,current:Pixels):AnchorPlacement.Spec {
+        require(work.width>0 && work.height>0)
+        fun percent(v:Int,max:Int)=((100L*v+max/2)/max).coerceIn(1,100).toInt()
+        return AnchorPlacement.Spec(current.anchor,percent(current.width,work.width),
+            percent(current.height,work.height),current.aspect)
+    }
+
+    /** One or five percent of work area per click; locked aspect scales about the anchor.
+     * No invented app minimum. Actual Android clamp is read back. */
+    fun resize(work:DexTasks.Bounds,current:Pixels,axis:Axis,direction:Int,stepPercent:Int=5):Pixels {
         require(direction==1 || direction==-1)
+        require(stepPercent==1 || stepPercent==5)
+        fun stepSize(limit:Int)=(limit.toLong()*stepPercent/100).toInt().coerceAtLeast(1)
         val anchor=if(current.anchor==Anchor.FULL) Anchor.CENTER else current.anchor
         val ratio=current.aspect
         if(ratio!=Aspect.FREE) {
             val maxUnits=minOf(work.width/ratio.w,work.height/ratio.h)
             require(maxUnits>0)
             val units=minOf(current.width/ratio.w,current.height/ratio.h).coerceIn(1,maxUnits)
-            val next=(units+direction*(maxUnits/20).coerceAtLeast(1)).coerceIn(1,maxUnits)
+            val next=(units+direction*stepSize(maxUnits)).coerceIn(1,maxUnits)
             return Pixels(anchor,next*ratio.w,next*ratio.h,ratio)
         }
-        fun step(value:Int,limit:Int)=(value.toLong()+direction*(limit/20).coerceAtLeast(1))
+        fun step(value:Int,limit:Int)=(value.toLong()+direction*stepSize(limit))
             .coerceIn(1L,limit.toLong()).toInt()
         return Pixels(anchor,if(axis==Axis.HEIGHT) current.width else step(current.width,work.width),
             if(axis==Axis.WIDTH) current.height else step(current.height,work.height),ratio)
