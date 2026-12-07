@@ -94,6 +94,29 @@ class AuraHardwareActivity:AppCompatActivity() {
                 },LinearLayout.LayoutParams(dp(48),dp(48)))
             })
         }
+        recoveryWarning=TextView(this).apply {
+            text="복구 상태 확인 필요 · ⓘ"
+            setTextColor(androidx.core.content.ContextCompat.getColor(context,com.raphael.handmouse.R.color.hm_warning))
+            visibility=android.view.View.GONE
+            setOnClickListener { showHardwareInfo() }
+        }
+        body.addView(recoveryWarning)
+        status=TextView(this).apply {
+            maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
+            accessibilityLiveRegion=android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setOnClickListener { showHardwareInfo() }
+        }
+        body.addView(LinearLayout(this).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(status,LinearLayout.LayoutParams(0,-2,1f))
+            addView(ImageButton(this@AuraHardwareActivity).apply {
+                setImageResource(com.raphael.handmouse.R.drawable.ic_info)
+                contentDescription="전체 상태 및 복구 정보"
+                setPadding(dp(12),dp(12),dp(12),dp(12))
+                scaleType=ImageView.ScaleType.FIT_CENTER
+                setOnClickListener { showHardwareInfo() }
+            },LinearLayout.LayoutParams(dp(48),dp(48)))
+        })
         infoTitle("Aura · 화면 모드","하드웨어 모드와 Android 출력 타이밍은 별개입니다. SBS는 기존 DeX 앱의 입체 렌더링을 의미하지 않습니다. 이동 중에는 모드 시험을 하지 마세요. 미확정 wide 시험을 떠나거나 시간이 끝나면 같은 연결에서 한 번만 2D 복구를 시도합니다.")
         label("정지 상태에서 시험 · OSD 복구 확인")
         route=Spinner(this).apply {
@@ -151,28 +174,6 @@ class AuraHardwareActivity:AppCompatActivity() {
                     prefs.edit().putString("osd",v).apply(); status.text="OSD (user reported): "+v
                 } else status.text="숫자와 점으로 표시된 실제 OSD 버전만 입력하세요."
             }
-        })
-        recoveryWarning=TextView(this).apply {
-            text="복구 상태 확인 필요 · ⓘ"
-            setTextColor(androidx.core.content.ContextCompat.getColor(context,com.raphael.handmouse.R.color.hm_warning))
-            visibility=android.view.View.GONE
-            setOnClickListener { showHardwareInfo() }
-        }
-        body.addView(recoveryWarning)
-        status=TextView(this).apply {
-            maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
-            setOnClickListener { showHardwareInfo() }
-        }
-        body.addView(LinearLayout(this).apply {
-            gravity=android.view.Gravity.CENTER_VERTICAL
-            addView(status,LinearLayout.LayoutParams(0,-2,1f))
-            addView(ImageButton(this@AuraHardwareActivity).apply {
-                setImageResource(com.raphael.handmouse.R.drawable.ic_info)
-                contentDescription="전체 상태 및 복구 정보"
-                setPadding(dp(12),dp(12),dp(12),dp(12))
-                scaleType=ImageView.ScaleType.FIT_CENTER
-                setOnClickListener { showHardwareInfo() }
-            },LinearLayout.LayoutParams(dp(48),dp(48)))
         })
         body.addView(Button(this).apply {
             text="IMU 5초 측정 (안경을 정지 상태로 유지)"

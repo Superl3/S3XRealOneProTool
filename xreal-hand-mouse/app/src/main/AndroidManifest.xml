@@ -35,6 +35,7 @@
          declaração o queryIntentActivities do AppLauncher só enxerga pacotes auto-visíveis —
          "abrir <app>" falharia pra maioria dos apps de terceiros. -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api"/>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>

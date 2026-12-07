@@ -39,6 +39,30 @@ class ExpandableSettingsCategory(context: Context, attrs: AttributeSet?) :
         val row = holder.itemView
         val label = holder.findViewById(android.R.id.title) as TextView
         val chevron = holder.findViewById(R.id.settingsSectionChevron) as ImageView
+        val subtitle = holder.findViewById(R.id.settingsSectionSubtitle) as TextView
+        val icon = holder.findViewById(R.id.settingsSectionIcon) as ImageView
+        val detail = when (key) {
+            "section_hand" -> R.string.section_hint_hand
+            "section_gestures" -> R.string.section_hint_gestures
+            "section_recorder" -> R.string.section_hint_recorder
+            "section_buttons" -> R.string.section_hint_buttons
+            "display_settings" -> R.string.section_hint_display
+            "section_background" -> R.string.section_hint_background
+            "section_remote" -> R.string.section_hint_remote
+            "section_audio" -> R.string.section_hint_audio
+            else -> R.string.section_hint_advanced
+        }
+        subtitle.setText(detail)
+        icon.setImageResource(when (key) {
+            "section_hand", "section_gestures" -> R.drawable.ic_remote_air
+            "section_recorder" -> R.drawable.ic_home_record
+            "display_settings" -> R.drawable.ic_home_glasses
+            "section_remote" -> R.drawable.ic_remote_zone
+            "section_background" -> R.drawable.ic_home_link
+            else -> R.drawable.ic_settings
+        })
+        subtitle.isEnabled = true
+        icon.isEnabled = true
         // PreferenceCategory itself is disabled/nonselectable by design. Enable ONLY
         // its disclosure view, not the actual category or any dependent preference.
         row.isEnabled = true
@@ -51,6 +75,7 @@ class ExpandableSettingsCategory(context: Context, attrs: AttributeSet?) :
         row.stateDescription = context.getString(if (sectionExpanded)
             R.string.settings_section_expanded else R.string.settings_section_collapsed)
         chevron.rotation = if (sectionExpanded) 180f else 0f
+        row.isActivated = sectionExpanded
         row.setOnClickListener { setSectionExpanded(!sectionExpanded) }
     }
 }

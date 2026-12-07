@@ -3,6 +3,9 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <com.raphael.handmouse.ShizukuSetupPreference android:key="shizuku_setup"
+        android:title="@string/shizuku_setup_title" />
+
     <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_hand" android:title="@string/pref_cat_hand">
         <SwitchPreferenceCompat
             android:key="hm_tracking_enabled"

@@ -77,7 +77,7 @@ def compact_ui_contract():
             key=name.split("/")[-1]
             require(key not in views,"Duplicate home view ID: "+key)
             views[key]=node
-    required={"btnNativeRemote","btnNativeFov","btnOpenHardware","btnRecord","btnOpenLastRecording",
+    required={"btnNativeRemote","btnNativeFov","btnOpenHardware","btnOpenShizuku","btnRecord","btnOpenLastRecording",
               "btnEnhanceRecordings","btnStartCapture","btnStopCapture","btnGrantPermissions",
               "btnOpenAccessibilitySettings","btnToggleUsage","btnTogglePreview","btnToggleSetup",
               "btnToggleLog","btnMoreTools","voiceLangGroup","voiceLangKo","voiceLangEn",
@@ -89,12 +89,18 @@ def compact_ui_contract():
     for key in ("btnInfoDex","btnInfoRecorder","btnInfoSetup","btnInfoAccess","btnInfoBattery"):
         require(views[key].tag=="ImageButton" and bool(views[key].get(A+"contentDescription")),
                 "Info action not accessible: "+key)
+    pref=ET.parse(ROOT/"xreal-hand-mouse/app/src/main/res/xml/preferences.xml").getroot()
+    cat="com.raphael.handmouse.ExpandableSettingsCategory"
+    categories=[n for n in pref if n.tag==cat]
+    require(len(categories)==8 and len({n.get(A+"key") for n in categories})==8,"Settings sections contract")
+    require(pref[0].tag=="com.raphael.handmouse.ShizukuSetupPreference","Shizuku must be first visible setting")
+    require(any(n.tag==cat and n.get(A+"key")=="hm_advanced" for n in pref.iter()),"Advanced disclosure missing")
     bridge=(ROOT/"puck-wireless-bridge/app/src/main/java/io/github/superl3/puckbridge/MainActivity.java").read_text()
     render=bridge.split("private void render(){",1)[1].split("private ImageButton iconButton",1)[0]
     require("showWifiInfo" in render and "this::overview" in render and "BridgeService.config" not in render,
             "Bridge explicit credential/info disclosure changed")
     return {"home_view_ids":len(views),"required_actions":len(required),"info_actions":5,
-            "default_disclosures":"collapsed","scope":"static UI contract; no rendered/device proof"}
+            "default_disclosures":"collapsed","settings_categories":len(categories),"shizuku_setup":True,"scope":"static UI contract; no rendered/device proof"}
 
 def command(*args):
     return subprocess.check_output([str(a) for a in args],text=True,stderr=subprocess.STDOUT)

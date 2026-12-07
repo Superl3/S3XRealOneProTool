@@ -312,6 +312,7 @@ class MainActivity : AppCompatActivity(), EyeCaptureService.StateListener, EyeCa
 
         btnRecord.setOnClickListener { toggleRecording() }
         btnOpenSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<View>(R.id.btnOpenShizuku).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         btnOpenLastRecording.setOnClickListener { openLastRecording() }
         btnStopCapture.setOnClickListener {
             appendLog("Stopping capture (and any recording)")

@@ -8,6 +8,9 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.widget.Toast
+import rikka.shizuku.Shizuku
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -56,6 +59,7 @@ class SettingsActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_DIM_ONLY, false)) {
             findViewById<TextView>(R.id.settingsTitle).setText(R.string.settings_dimming_title)
         }
+        findViewById<View>(R.id.settingsBack).setOnClickListener { finish() }
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
                 .replace(R.id.settingsContainer, SettingsFragment())
@@ -66,6 +70,91 @@ class SettingsActivity : AppCompatActivity() {
     class SettingsFragment : PreferenceFragmentCompat() {
         private val buttonKeys = listOf(KEY_BTN_RECORD, KEY_BTN_PHOTO, KEY_BTN_TRACKING)
         private val expandedSectionsKey = "eye.settings.expanded_sections"
+        private val managerPackage = "moe.shizuku.privileged.api"
+        private val shizukuRequestCode = 0x5348
+        private var shizukuPending = false
+        private val binderReceived = Shizuku.OnBinderReceivedListener { refreshShizuku() }
+        private val binderDead = Shizuku.OnBinderDeadListener {
+            shizukuPending = false
+            refreshShizuku()
+        }
+        private val permissionResult = Shizuku.OnRequestPermissionResultListener { request, _ ->
+            if (request == shizukuRequestCode) {
+                shizukuPending = false
+                refreshShizuku()
+            }
+        }
+        private fun shizukuCard() = findPreference<ShizukuSetupPreference>("shizuku_setup")
+        private fun installed() = runCatching {
+            requireContext().packageManager.getApplicationInfo(managerPackage, 0)
+            true
+        }.getOrDefault(false)
+        private fun shizukuState(manager: Boolean): ShizukuSetupState = runCatching {
+            if (!Shizuku.pingBinder()) ShizukuSetupPolicy.classify(manager,false,false,false,false)
+            else if (Shizuku.isPreV11()) ShizukuSetupState.UNSUPPORTED
+            else {
+                val granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+                ShizukuSetupPolicy.classify(manager,true,true,granted,
+                    !granted && Shizuku.shouldShowRequestPermissionRationale())
+            }
+        }.getOrDefault(ShizukuSetupState.UNKNOWN)
+        private fun refreshShizuku() {
+            if (!isAdded) return
+            val card = shizukuCard() ?: return
+            val manager = installed()
+            card.update(shizukuState(manager),manager,shizukuPending)
+        }
+        private fun openShizuku() {
+            val ctx = context ?: return
+            if (!installed()) {
+                androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle(R.string.shizuku_setup_title)
+                    .setMessage(R.string.shizuku_install_guide)
+                    .setPositiveButton(R.string.shizuku_official_site) { _,_ ->
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/"))) }
+                            .onFailure { Toast.makeText(ctx,R.string.shizuku_action_failed,Toast.LENGTH_SHORT).show() }
+                    }.setNegativeButton(android.R.string.cancel,null).show()
+                return
+            }
+            val intent = ctx.packageManager.getLaunchIntentForPackage(managerPackage)
+                ?: Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$managerPackage"))
+            runCatching { startActivity(intent) }.onFailure {
+                Toast.makeText(ctx,R.string.shizuku_action_failed,Toast.LENGTH_SHORT).show()
+            }
+        }
+        private fun shizukuAction() {
+            if (shizukuPending || !isAdded) return
+            when (ShizukuSetupPolicy.action(shizukuState(installed()))) {
+                ShizukuSetupAction.OPEN_MANAGER -> openShizuku()
+                ShizukuSetupAction.REFRESH -> refreshShizuku()
+                ShizukuSetupAction.REQUEST_PERMISSION -> {
+                    // Explicit user action only; never auto-grant or start privileged services.
+                    shizukuPending = true
+                    refreshShizuku()
+                    runCatching { Shizuku.requestPermission(shizukuRequestCode) }.onFailure {
+                        shizukuPending = false
+                        refreshShizuku()
+                        context?.let { Toast.makeText(it,R.string.shizuku_action_failed,Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+        }
+        override fun onStart() {
+            super.onStart()
+            if (shizukuCard() != null) {
+                Shizuku.addBinderReceivedListenerSticky(binderReceived)
+                Shizuku.addBinderDeadListener(binderDead)
+                Shizuku.addRequestPermissionResultListener(permissionResult)
+                refreshShizuku()
+            }
+        }
+        override fun onStop() {
+            Shizuku.removeBinderReceivedListener(binderReceived)
+            Shizuku.removeBinderDeadListener(binderDead)
+            Shizuku.removeRequestPermissionResultListener(permissionResult)
+            shizukuPending = false
+            super.onStop()
+        }
 
         private fun sections(group: PreferenceGroup): List<ExpandableSettingsCategory> = buildList {
             for (i in 0 until group.preferenceCount) {
@@ -125,7 +214,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     super.onBindViewHolder(holder, position)
                     val pref = getItem(position)
-                    val tip = pref?.takeIf { it.summaryProvider == null && it.key !in summaryAlwaysVisibleKeys }
+                    val tip = pref?.takeIf { it !is ExpandableSettingsCategory && it !is ShizukuSetupPreference && it.summaryProvider == null && it.key !in summaryAlwaysVisibleKeys }
                         ?.summary?.takeIf { it.isNotEmpty() }
                     TooltipCompat.setTooltipText(holder.itemView, tip)
                     // Only standard horizontal rows get a separate information action. Never
@@ -210,6 +299,11 @@ class SettingsActivity : AppCompatActivity() {
                 ?: if (requireActivity().intent.getBooleanExtra(EXTRA_DIM_ONLY, false))
                     setOf("display_settings") else emptySet()
             sections(preferenceScreen).forEach { it.setSectionExpanded(it.key in expanded) }
+            shizukuCard()?.apply {
+                primaryAction = { shizukuAction() }
+                managerAction = { openShizuku() }
+            }
+            refreshShizuku()
             // Button assignment: tap → the next button press anywhere is captured by the
             // accessibility service (it is the only component that sees key events system-wide).
             for (key in buttonKeys) {
@@ -250,6 +344,8 @@ class SettingsActivity : AppCompatActivity() {
 
         override fun onResume() {
             super.onResume()
+            shizukuPending = false
+            refreshShizuku()
             preferenceManager.sharedPreferences?.registerOnSharedPreferenceChangeListener(listener)
             refreshButtonSummaries()
             refreshHeadCompSummary()
