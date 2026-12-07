@@ -34,3 +34,7 @@ Existing devices signed with an unrelated debug key will reject the first update
 The owner PC has a separate encrypted PKCS12 backup with per-key passwords protected by Windows current-user DPAPI in the authorized ShubiWorkspace signing directory. Actions Secrets are write-only through normal GitHub UI/API; they are not a general-purpose retrievable backup. DPAPI recovery requires the same Windows user/profile. Do not print, export or commit secret values. Arrange an owner-controlled offline portable encrypted backup before relying on a single PC or GitHub account. Never rotate or replace the pinned keys casually; signing identity is an update contract.
 
 No device connection is required to run CI or the signing job. Initial owner approval and physical migration/retest remain separate gates.
+
+## 2026-12-07 first approval failure
+
+Owner-approved runs 47776745357 and 47776750976 passed the build and input-provenance jobs but failed before key decoding: both signing environment variables were empty in the dynamically indexed reusable workflow. The exact cause of the empty values is not independently established. Replace that indirection with direct environment-bound signing jobs and literal app-specific Secret references. The same approval rules, separate fresh runner, artifact identity checks, pinned certificates and fail-closed behavior remain; no key replacement or secret export. Fresh workflow dispatch and approval are required to verify the correction.
