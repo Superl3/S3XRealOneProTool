@@ -178,6 +178,8 @@ class RemoteDexController(
      */
     private var windowActionPending = false
     private var windowMutationBusy = false
+    // A timeout is not proof that a dispatched shell command stopped. Retain the lease on this bridge.
+    private var anchorCommandLease: Any? = null
     private var windowMutationEpoch = 0
     private val fovSession = FovZoneSession()
     private class ZonePicker(
@@ -202,7 +204,7 @@ class RemoteDexController(
     internal fun refreshCaptionMask() = captionMask.refresh()
     private val displayTuner = DexDisplayTuner(service,
         target=::tuneTarget,bridge=::shellBridge,
-        otherBusy={ windowMutationBusy || windowActionPending || dragging || com.raphael.handmouse.aura.AuraHardwareGate.displayBusy.get() },
+        otherBusy={ windowMutationBusy || anchorCommandLease != null || windowActionPending || dragging || com.raphael.handmouse.aura.AuraHardwareGate.displayBusy.get() },
         modeInfo=::tuneModeInfo,onChanged={ refreshFovContext(); captionMask.refresh() })
     private fun tuneTarget(): DexDisplayTuner.Target? {
         val s=bounds() ?: return null
@@ -342,6 +344,7 @@ class RemoteDexController(
         displayTuner.detached()
         captionMask.stop()
         shell?.destroy()
+        anchorCommandLease = null // This bridge is retired; never reuse its geometry or callbacks.
         // A destroyed bridge says nothing more: its raw frames end here, so the window feeds the touchpad.
         if (rawTouchBridge != null && rawTouchBridge === shell) {
             rawTouchBridge = null
@@ -921,13 +924,19 @@ class RemoteDexController(
 
     override fun toggleMaximize() = mutateWindow(close = false, restoreOnly = false)
 
-    override fun openFovZoneSettings(showHelp: Boolean, showTuning: Boolean): Boolean {
+    override fun openFovZoneSettings(showHelp: Boolean, showTuning: Boolean): Boolean =
+        launchFovSettings(showHelp, showTuning, false)
+
+    override fun openAnchorPlacement(): Boolean = launchFovSettings(false, false, true)
+
+    private fun launchFovSettings(showHelp: Boolean, showTuning: Boolean, showAnchors: Boolean): Boolean {
         refreshFovContext()
         return runCatching {
             val intent = Intent(service, FovZoneSettingsActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_HELP, showHelp)
                 .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_TUNING, showTuning)
+                .putExtra(FovZoneSettingsActivity.EXTRA_SHOW_ANCHORS, showAnchors)
             val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
             service.startActivity(intent, options)
             true
@@ -968,7 +977,7 @@ class RemoteDexController(
     }.getOrDefault(false)
 
     internal val windowOperationInProgress: Boolean
-        get() = windowMutationBusy || windowActionPending || dragging || displayTuner.busy || com.raphael.handmouse.aura.AuraHardwareGate.displayBusy.get()
+        get() = windowMutationBusy || anchorCommandLease != null || windowActionPending || dragging || displayTuner.busy || com.raphael.handmouse.aura.AuraHardwareGate.displayBusy.get()
 
     internal fun readabilityContext(): Pair<DisplaySelection,DexTasks.Bounds>? {
         val selection = selectionProvider() ?: return null
@@ -1116,58 +1125,110 @@ class RemoteDexController(
         return true
     }
 
-    /** Single-window anchor placement reuses the verified manual transaction, never tiles other apps. */
-    internal fun applyAnchorPlacement(spec: AnchorPlacement.Spec): Boolean {
+    /** Read-only task snapshot for the handset click picker. Never substitutes handset bounds. */
+    internal fun readAnchorWorkspace(complete: (AnchorWorkspace?) -> Unit): Boolean {
         refreshFovContext()
-        val s=bounds() ?: return false
-        val selection=selectionProvider() ?: return false
-        val connection=tuneTarget() ?: return false
+        val s = bounds() ?: return false
+        val selection = selectionProvider() ?: return false
+        val target = tuneTarget() ?: return false
+        val work = fovWorkArea(s) ?: return false
+        val density = fovDensity(s) ?: return false
         if (windowOperationInProgress || !isAuraDex(s)) return false
-        val bridge=shellBridge()
+        val bridge = shellBridge()
         if (!bridge.permissionGranted) return false
-        val work=fovWorkArea(s) ?: return false
-        val density=fovDensity(s) ?: return false
-        val destination=runCatching { AnchorPlacement.bounds(work,spec) }.getOrNull() ?: return false
-        val target=windows.topAppRef(s) ?: return false
-        if (fovDisplay!=selection || fovGeometry!=(work to density)) {
+        val epoch = windowMutationEpoch
+        val top = windows.topAppRef(s)
+        var finished = false
+        fun live() = !finished && !windowOperationInProgress && windowMutationEpoch == epoch &&
+            selectionProvider() == selection && tuneTarget() == target &&
+            bridge.permissionGranted && fovWorkArea(s) == work && fovDensity(s) == density
+        fun finish(result: AnchorWorkspace?) {
+            if (finished) return
+            finished = true
+            complete(result)
+        }
+        mainHandler.postDelayed({ finish(null) }, 8_000L)
+        bridge.runCommandIf(DexTasks.LIST_COMMAND, ::live) { code, out ->
+            if (!live()) { finish(null); return@runCommandIf }
+            val snapshot = DexTasks.snapshot(out)
+            val tasks = ManualZonePlan.apps(snapshot, s.displayId, service.packageName)
+            if (code != 0 || !snapshot.completeFor(s.displayId) || tasks.isEmpty() ||
+                tasks.distinctBy { it.id }.size != tasks.size) {
+                finish(null); return@runCommandIf
+            }
+            val preferred = top?.let { ref ->
+                val b = ref.bounds.let { DexTasks.Bounds(it.left,it.top,it.right,it.bottom) }
+                tasks.singleOrNull {
+                    it.component.substringBefore('/') == ref.packageName && DexTasks.near(it.bounds,b)
+                }?.id
+            }
+            finish(AnchorWorkspace(target,work,density,tasks,preferred))
+        }
+        return true
+    }
+
+    /** Explicit task identity from the picker, never a newly focused/hovered app.
+     * Actual bounds are returned only after the existing transaction verifies every move. */
+    internal fun applyAnchorPlacement(workspace: AnchorWorkspace, action: AnchorWorkspace.Action,
+                                      complete: (String, AnchorWorkspace?) -> Unit): Boolean {
+        refreshFovContext()
+        val s = bounds() ?: return false
+        val selection = selectionProvider() ?: return false
+        val connection = tuneTarget() ?: return false
+        val work = fovWorkArea(s) ?: return false
+        val density = fovDensity(s) ?: return false
+        if (windowOperationInProgress || !isAuraDex(s) ||
+            connection != workspace.target || work != workspace.work || density != workspace.density) return false
+        val plan = workspace.plan(action) ?: return false
+        val bridge = shellBridge()
+        if (!bridge.permissionGranted) return false
+        if (fovDisplay != selection || fovGeometry != (work to density)) {
             fovSession.clear(); restoreBounds.clear()
-            fovDisplay=selection; fovGeometry=work to density
+            fovDisplay = selection; fovGeometry = work to density
         }
         captionMask.clear()
         cursor.setWindowReadability(emptyList(),0f,false)
-        windowMutationBusy=true
-        val epoch=++windowMutationEpoch
-        fun live()=windowMutationBusy && windowMutationEpoch==epoch &&
-            selectionProvider()==selection && tuneTarget()==connection &&
-            bridge.permissionGranted && fovWorkArea(s)==work && fovDensity(s)==density
-        fun finish(message:String, changed:Set<Int> = emptySet()) {
-            if(windowMutationEpoch!=epoch) return
+        windowMutationBusy = true
+        val epoch = ++windowMutationEpoch
+        var finished = false
+        var verified: List<DexTasks.Task>? = null
+        fun live() = !finished && windowMutationBusy && windowMutationEpoch == epoch &&
+            selectionProvider() == selection && tuneTarget() == connection &&
+            bridge.permissionGranted && fovWorkArea(s) == work && fovDensity(s) == density
+        fun finish(message: String, changed: Set<Int> = emptySet()) {
+            if (finished) return
+            finished = true
+            if (windowMutationEpoch != epoch) { complete("ANCHOR_CANCELLED",null); return }
             changed.forEach { restoreBounds.remove(s.displayId to it) }
-            windowMutationBusy=false
-            FovZoneUiState.update { it.copy(busy=false,message=message) }
-            Toast.makeText(service,message,Toast.LENGTH_LONG).show()
+            windowMutationBusy = false
+            val actual = verified?.takeIf { message.endsWith("BOUNDS_VERIFIED") }
+                ?.let { workspace.copy(tasks=it) }
+            val result = if (anchorCommandLease != null) "$message · shell still pending" else message
+            FovZoneUiState.update { it.copy(busy=false,message=result) }
+            Toast.makeText(service,result,Toast.LENGTH_LONG).show()
             captionMask.refresh()
+            complete(result,actual)
         }
         FovZoneUiState.update { it.copy(busy=true,message="ANCHOR_READING") }
-        mainHandler.postDelayed({
-            if(windowMutationEpoch==epoch && windowMutationBusy) finish("ANCHOR_TIMEOUT: verify window position")
-        },55_000L)
-        bridge.runCommandIf(DexTasks.LIST_COMMAND,::live) result@{ code,out ->
-            if(!live()) { finish("ANCHOR_CANCELLED"); return@result }
-            val snap=DexTasks.snapshot(out)
-            val tasks=ManualZonePlan.apps(snap,s.displayId,service.packageName)
-            val current=windows.currentRef(s,target)
-            val b=target.bounds.let { DexTasks.Bounds(it.left,it.top,it.right,it.bottom) }
-            val source=if(code==0 && snap.completeFor(s.displayId) && tasks.distinctBy { it.id }.size==tasks.size &&
-                current!=null && current.packageName==target.packageName && current.bounds==target.bounds)
-                DexTasks.selectWindowTask(tasks,s.displayId,null,null,b,target.packageName) else null
-            if(source==null) { finish("ANCHOR_TARGET_UNVERIFIED"); return@result }
-            val plan=ManualZonePlan.Plan(listOf(ManualZonePlan.Move(source,destination)),"ANCHOR")
-            ManualZoneTransaction(s.displayId,service.packageName,tasks,plan,fovSession,
-                command={ args,cb -> bridge.runCommandIf(args,::live,cb) },
-                live=::live,later={ ms,action -> mainHandler.postDelayed({ action() },ms) },
-                log={ android.util.Log.i("DexAnchor",it) },complete=::finish).run()
-        }
+        mainHandler.postDelayed({ finish("ANCHOR_TIMEOUT: verify window position") },55_000L)
+        ManualZoneTransaction(s.displayId,service.packageName,workspace.tasks,plan,fovSession,
+            command={ args,cb ->
+                val lease = Any()
+                check(anchorCommandLease == null)
+                anchorCommandLease = lease
+                try {
+                    bridge.runCommandIf(args,::live) { code,out ->
+                        if (anchorCommandLease === lease) anchorCommandLease = null
+                        cb(code,out)
+                    }
+                } catch (e: Exception) {
+                    if (anchorCommandLease === lease) anchorCommandLease = null
+                    throw e
+                }
+            },
+            live=::live,later={ ms,action -> mainHandler.postDelayed({ action() },ms) },
+            log={ android.util.Log.i("DexAnchor",it) },
+            onVerified={ verified=it },complete=::finish).run()
         return true
     }
 

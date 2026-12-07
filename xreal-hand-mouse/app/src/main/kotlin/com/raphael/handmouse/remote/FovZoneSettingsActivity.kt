@@ -17,9 +17,12 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_SHOW_HELP = "show_zone_help"
         const val EXTRA_SHOW_TUNING = "show_display_tuning"
+        const val EXTRA_SHOW_ANCHORS = "show_anchor_picker"
     }
 
     private var helpDialog: AlertDialog? = null
+    private var anchorDialog: AlertDialog? = null
+    private var anchorReadToken = 0
     private lateinit var draft: FovZones.Config
     private var requestedCount = 4
     private lateinit var preview: ZoneLayoutPreview
@@ -88,12 +91,7 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         fun text(id: Int, size: Float = 14f) = TextView(this).apply { setText(id); textSize = size }
         zoneSection.addView(Button(this).apply {
             setText(R.string.anchor_title)
-            setOnClickListener {
-                AnchorPlacementDialog.show(this@FovZoneSettingsActivity) { spec ->
-                    if (HandMouseAccessibilityService.instance?.requestAnchorPlacement(spec) != true)
-                        Toast.makeText(this@FovZoneSettingsActivity,R.string.anchor_failed,Toast.LENGTH_LONG).show()
-                }
-            }
+            setOnClickListener { openAnchorDialog() }
         })
         zoneSection.addView(text(R.string.anchor_legacy, 23f))
         preview = ZoneLayoutPreview(this) { next, commit ->
@@ -270,7 +268,24 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private fun openRequestedSection(intent: Intent, initial: Boolean = false) {
         val tuning = intent.getBooleanExtra(EXTRA_SHOW_TUNING, false)
         intent.removeExtra(EXTRA_SHOW_TUNING)
-        if (tuning || !initial) showSection(tuning, refresh = tuning)
+        val anchors = intent.getBooleanExtra(EXTRA_SHOW_ANCHORS, false)
+        intent.removeExtra(EXTRA_SHOW_ANCHORS)
+        if (tuning || anchors || !initial) showSection(tuning && !anchors, refresh = tuning && !anchors)
+        if (anchors) scroll.post { openAnchorDialog() }
+    }
+
+    private fun openAnchorDialog() {
+        if (isFinishing || isDestroyed || anchorDialog?.isShowing == true) return
+        val svc = HandMouseAccessibilityService.instance
+        val token = ++anchorReadToken
+        val accepted = svc?.readAnchorWorkspace { workspace ->
+            if (token != anchorReadToken || isFinishing || isDestroyed) return@readAnchorWorkspace
+            if (workspace == null) Toast.makeText(this,R.string.anchor_failed,Toast.LENGTH_LONG).show()
+            else anchorDialog = AnchorPlacementDialog.show(this, workspace) { snapshot, action, result ->
+                svc.requestAnchorPlacement(snapshot,action,result)
+            }
+        } ?: false
+        if (!accepted) Toast.makeText(this,R.string.anchor_failed,Toast.LENGTH_LONG).show()
     }
 
     private fun showSection(tuning: Boolean, refresh: Boolean = false) {
@@ -309,6 +324,9 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        anchorReadToken++
+        anchorDialog?.dismiss()
+        anchorDialog = null
         DexTuneUiState.remove(tuneListener)
         FovZoneUiState.remove(stateListener)
         super.onStop()

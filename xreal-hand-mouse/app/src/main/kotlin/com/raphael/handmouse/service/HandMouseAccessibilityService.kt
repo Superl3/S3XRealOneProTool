@@ -140,8 +140,12 @@ class HandMouseAccessibilityService : AccessibilityService() {
         ::remoteController.isInitialized && remoteController.applyFovZones(restore)
     internal fun canStartAuraHardwareTrial(): Boolean =
         ::remoteController.isInitialized && !remoteController.windowOperationInProgress
-    internal fun requestAnchorPlacement(spec: com.raphael.handmouse.remote.AnchorPlacement.Spec): Boolean =
-        ::remoteController.isInitialized && remoteController.applyAnchorPlacement(spec)
+    internal fun readAnchorWorkspace(complete: (com.raphael.handmouse.remote.AnchorWorkspace?) -> Unit): Boolean =
+        ::remoteController.isInitialized && remoteController.readAnchorWorkspace(complete)
+    internal fun requestAnchorPlacement(workspace: com.raphael.handmouse.remote.AnchorWorkspace,
+        action: com.raphael.handmouse.remote.AnchorWorkspace.Action,
+        complete: (String, com.raphael.handmouse.remote.AnchorWorkspace?) -> Unit): Boolean =
+        ::remoteController.isInitialized && remoteController.applyAnchorPlacement(workspace, action, complete)
     internal fun requestDexTune(preset: com.raphael.handmouse.remote.DexDisplayOverrides.Preset?) {
         if (::remoteController.isInitialized) remoteController.requestDexTune(preset)
     }

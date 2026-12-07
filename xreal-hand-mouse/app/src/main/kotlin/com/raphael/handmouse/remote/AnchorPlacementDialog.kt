@@ -1,79 +1,223 @@
 package com.raphael.handmouse.remote
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
-import android.widget.SeekBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.raphael.handmouse.R
 
-/** The 3x3 points are anchors, not nine competing tiles. Width and height are independent. */
+/** Handset-only click picker. Current tasks and proposed bounds are different visual states.
+ * No drag, swipe, long press, automatic mode switch or automatic preset application. */
 internal object AnchorPlacementDialog {
-    fun show(context: Context, apply: (AnchorPlacement.Spec) -> Unit) {
+    fun show(context: Context, initial: AnchorWorkspace,
+             apply: (AnchorWorkspace,AnchorWorkspace.Action,(String,AnchorWorkspace?)->Unit)->Boolean): AlertDialog {
         val prefs=context.getSharedPreferences("dex_anchor_placement",Context.MODE_PRIVATE)
-        var anchor=runCatching { AnchorPlacement.Anchor.valueOf(prefs.getString("anchor","CENTER")!!) }
-            .getOrDefault(AnchorPlacement.Anchor.CENTER)
-        var width=prefs.getInt("width",60).coerceIn(1,100)
-        var height=prefs.getInt("height",60).coerceIn(1,100)
-        val body=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
-        val dp=(16*context.resources.displayMetrics.density).toInt()
-        body.setPadding(dp,0,dp,0)
-        val buttons=mutableMapOf<AnchorPlacement.Anchor,Button>()
+        val korean=context.resources.configuration.locales[0].language=="ko"
+        fun tr(ko:String,en:String)=if(korean) ko else en
+        fun dp(n:Int)=(n*context.resources.displayMetrics.density+.5f).toInt()
+        var workspace:AnchorWorkspace?=initial
+        var selected=initial.preferredTaskId ?: initial.tasks.singleOrNull()?.id
+        var profile=AnchorQuickPolicy.Profile.FLAT
+        var slot=0
+        var busy=false
+        fun load():AnchorPlacement.Spec {
+            val key=AnchorQuickPolicy.key(profile,slot)
+            val fallback=AnchorQuickPolicy.defaultSpec
+            // Migrate only the old default 2D/A intent; never infer the actual hardware mode.
+            val legacy=profile==AnchorQuickPolicy.Profile.FLAT && slot==0 && !prefs.contains("$key.anchor")
+            val prefix=if(legacy) "" else "$key."
+            val a=runCatching { AnchorPlacement.Anchor.valueOf(prefs.getString(prefix+"anchor",fallback.anchor.name)!!) }
+                .getOrDefault(fallback.anchor)
+            return AnchorPlacement.Spec(a,prefs.getInt(prefix+"width",fallback.widthPercent).coerceIn(1,100),
+                prefs.getInt(prefix+"height",fallback.heightPercent).coerceIn(1,100),
+                prefs.getBoolean(prefix+"aspect",fallback.wide16x9))
+        }
+        var spec=load()
+        val body=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,dp(12),dp(12)) }
+        val status=TextView(context).apply { text=tr("실제 DeX 창을 선택하세요. 흰 윤곽: 현재, 파란 윤곽: 요청.",
+            "Choose a real DeX task. White outline: current, blue outline: requested.") }
+        body.addView(status)
+        val taskRow=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
+        body.addView(taskRow)
+        val preview=AnchorPreview(context)
+        body.addView(preview,LinearLayout.LayoutParams(-1,dp(96)))
+        val actual=TextView(context)
+        body.addView(actual)
+        body.addView(TextView(context).apply {
+            text=tr("저장 프로필 (수동 선택 · 하드웨어 모드 변경 없음)","Saved profile (manual selection; does not change hardware mode)")
+        })
+        val profileButtons=mutableMapOf<AnchorQuickPolicy.Profile,Button>()
+        val slotButtons=mutableMapOf<Int,Button>()
+        val anchors=mutableMapOf<AnchorPlacement.Anchor,Button>()
+        val taskButtons=mutableMapOf<Int,Button>()
+        val width=TextView(context)
+        val height=TextView(context)
+        val aspect=CheckBox(context).apply { setText(R.string.anchor_aspect); minHeight=dp(48) }
+        val applyButton=Button(context).apply { text=tr("선택 창에 적용","Apply to selected window"); minHeight=dp(48) }
+        val swapButton=Button(context).apply { text=tr("두 창 위치 교환","Swap two windows"); minHeight=dp(48) }
+        val sizeButtons=mutableListOf<Button>()
+        fun row()=LinearLayout(context).apply { orientation=LinearLayout.HORIZONTAL; body.addView(this) }
+        fun button(row:LinearLayout,label:String,action:()->Unit):Button=Button(context).apply {
+            text=label; minHeight=dp(48)
+            setOnClickListener { action() }
+            row.addView(this,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        fun mark(b:Button,active:Boolean) { b.isSelected=active; b.alpha=if(active) 1f else .67f }
         fun refresh() {
-            buttons.forEach { (key,b) -> b.isSelected=key==anchor; b.alpha=if(key==anchor) 1f else .55f }
+            val w=workspace
+            val task=w?.tasks?.singleOrNull { it.id==selected }
+            val proposed=w?.let { runCatching { AnchorPlacement.bounds(it.work,spec) }.getOrNull() }
+            taskButtons.forEach { (id,b) -> mark(b,id==selected); b.isEnabled=!busy && w!=null }
+            profileButtons.forEach { (id,b) -> mark(b,id==profile); b.isEnabled=!busy }
+            slotButtons.forEach { (id,b) -> mark(b,id==slot); b.isEnabled=!busy }
+            anchors.forEach { (id,b) -> mark(b,id==spec.anchor); b.isEnabled=!busy }
+            width.text=context.getString(R.string.anchor_width,spec.widthPercent)
+            height.text=context.getString(R.string.anchor_height,spec.heightPercent)
+            val adjustable=!busy && spec.anchor!=AnchorPlacement.Anchor.FULL
+            sizeButtons.forEach { it.isEnabled=adjustable }
+            aspect.isEnabled=adjustable
+            if(aspect.isChecked!=spec.wide16x9) aspect.isChecked=spec.wide16x9
+            applyButton.isEnabled=!busy && task!=null && proposed!=null
+            swapButton.isEnabled=!busy && w?.plan(AnchorWorkspace.Action.Swap)!=null
+            preview.show(w,selected,proposed?.takeIf { task!=null })
+            fun size(b:DexTasks.Bounds?)=b?.let { "${it.width}×${it.height} @ ${it.left},${it.top}" } ?: "—"
+            actual.text=tr("현재: ","Current: ")+size(task?.bounds)+"\n"+tr("요청: ","Requested: ")+size(proposed?.takeIf { task!=null })
+        }
+        initial.tasks.forEach { task ->
+            val pkg=task.component.substringBefore('/')
+            val label=runCatching {
+                context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg,0)).toString()
+            }.getOrDefault(pkg.substringAfterLast('.'))
+            taskRow.addView(Button(context).apply {
+                text="$label · #${task.id}"
+                minHeight=dp(48)
+                setOnClickListener { selected=task.id; refresh() }
+                taskButtons[task.id]=this
+            })
+        }
+        val profiles=row()
+        val names=listOf("2D","UW","SBS")
+        AnchorQuickPolicy.Profile.entries.forEachIndexed { i,id ->
+            profileButtons[id]=button(profiles,names[i]) { profile=id; spec=load(); refresh() }
+        }
+        val slots=row()
+        (0..1).forEach { i ->
+            slotButtons[i]=button(slots,if(i==0) "A" else "B") { slot=i; spec=load(); refresh() }
         }
         val labels=intArrayOf(R.string.anchor_tl,R.string.anchor_t,R.string.anchor_tr,
-            R.string.anchor_l,R.string.anchor_c,R.string.anchor_r,
-            R.string.anchor_bl,R.string.anchor_b,R.string.anchor_br)
-        AnchorPlacement.Anchor.entries.take(9).chunked(3).forEachIndexed { row, anchors ->
-            body.addView(LinearLayout(context).apply {
-                anchors.forEachIndexed { col,key ->
-                    val b=Button(context).apply {
-                        text=context.getString(labels[row*3+col])
-                        setOnClickListener { anchor=key; refresh() }
-                    }
-                    buttons[key]=b
-                    addView(b,LinearLayout.LayoutParams(0,-2,1f))
+            R.string.anchor_l,R.string.anchor_c,R.string.anchor_r,R.string.anchor_bl,R.string.anchor_b,R.string.anchor_br)
+        AnchorPlacement.Anchor.entries.take(9).chunked(3).forEachIndexed { r,ids ->
+            val line=row()
+            ids.forEachIndexed { c,id ->
+                anchors[id]=button(line,context.getString(labels[r*3+c])) { spec=spec.copy(anchor=id); refresh() }
+            }
+        }
+        anchors[AnchorPlacement.Anchor.FULL]=button(row(),context.getString(R.string.anchor_full)) {
+            spec=spec.copy(anchor=AnchorPlacement.Anchor.FULL); refresh()
+        }
+        fun sizeControl(caption:TextView, isWidth:Boolean) {
+            body.addView(caption)
+            val line=row()
+            listOf(-5,-1,1,5).forEach { delta ->
+                sizeButtons+=button(line,if(delta>0) "+$delta" else "$delta") {
+                    spec=if(isWidth) spec.copy(widthPercent=AnchorQuickPolicy.step(spec.widthPercent,delta))
+                         else spec.copy(heightPercent=AnchorQuickPolicy.step(spec.heightPercent,delta))
+                    refresh()
                 }
-            })
+            }
+            val common=row()
+            listOf(25,50,75,100).forEach { value ->
+                sizeButtons+=button(common,"$value%") {
+                    spec=if(isWidth) spec.copy(widthPercent=value) else spec.copy(heightPercent=value)
+                    refresh()
+                }
+            }
         }
-        body.addView(Button(context).apply {
-            setText(R.string.anchor_full)
-            buttons[AnchorPlacement.Anchor.FULL]=this
-            setOnClickListener { anchor=AnchorPlacement.Anchor.FULL; refresh() }
-        })
-        fun slider(label: Int, start: Int, changed: (Int)->Unit) {
-            val caption=TextView(context)
-            fun update(v:Int) { caption.text=context.getString(label,v) }
-            update(start); body.addView(caption)
-            body.addView(SeekBar(context).apply {
-                max=99; progress=start-1
-                setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar:SeekBar, value:Int, user:Boolean) {
-                        update(value+1); changed(value+1)
-                    }
-                    override fun onStartTrackingTouch(bar:SeekBar)=Unit
-                    override fun onStopTrackingTouch(bar:SeekBar)=Unit
-                })
-            })
-        }
-        slider(R.string.anchor_width,width) { width=it }
-        slider(R.string.anchor_height,height) { height=it }
-        val aspect=CheckBox(context).apply {
-            setText(R.string.anchor_aspect)
-            isChecked=prefs.getBoolean("aspect",true)
-        }
+        sizeControl(width,true)
+        sizeControl(height,false)
+        aspect.setOnCheckedChangeListener { _,checked -> spec=spec.copy(wide16x9=checked); refresh() }
         body.addView(aspect)
-        body.addView(TextView(context).apply { setText(R.string.anchor_hint) })
+        val save=Button(context).apply {
+            text=tr("현재 위치·크기 프리셋 저장","Save current placement preset")
+            minHeight=dp(48)
+            setOnClickListener {
+                if(busy) return@setOnClickListener
+                val key=AnchorQuickPolicy.key(profile,slot)
+                prefs.edit().putString("$key.anchor",spec.anchor.name)
+                    .putInt("$key.width",spec.widthPercent).putInt("$key.height",spec.heightPercent)
+                    .putBoolean("$key.aspect",spec.wide16x9).apply()
+                status.text=tr("프리셋 저장됨 (창 변경 없음)","Preset saved; windows unchanged")
+            }
+        }
+        body.addView(save)
+        val footer=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; addView(applyButton); addView(swapButton) }
+        val root=LinearLayout(context).apply {
+            orientation=LinearLayout.VERTICAL
+            addView(ScrollView(context).apply { addView(body) },LinearLayout.LayoutParams(-1,0,1f))
+            addView(footer)
+        }
+        val dialog=AlertDialog.Builder(context).setTitle(R.string.anchor_title).setView(root)
+            .setNegativeButton(android.R.string.cancel,null).create()
+        fun submit(action:AnchorWorkspace.Action) {
+            val snapshot=workspace ?: return
+            if(busy || snapshot.plan(action)==null) return
+            busy=true; status.text=tr("실제 창 확인 중…","Verifying actual windows…"); refresh()
+            val accepted=apply(snapshot,action) { message, verified ->
+                if(!dialog.isShowing) return@apply
+                busy=false; workspace=verified
+                status.text=if(verified!=null) message else message+"\n"+tr("닫고 다시 열어 확인하세요.","Close and reopen to refresh.")
+                refresh()
+            }
+            if(!accepted) {
+                busy=false; workspace=null
+                status.text=tr("대상 변경 또는 제어 중. 닫고 다시 열어 확인하세요.","Target changed or busy. Close and reopen to refresh.")
+                refresh()
+            }
+        }
+        applyButton.setOnClickListener { selected?.let { submit(AnchorWorkspace.Action.Place(it,spec)) } }
+        swapButton.setOnClickListener { submit(AnchorWorkspace.Action.Swap) }
         refresh()
-        AlertDialog.Builder(context).setTitle(R.string.anchor_title).setView(body)
-            .setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(R.string.anchor_apply) { _,_ ->
-                prefs.edit().putString("anchor",anchor.name).putInt("width",width)
-                    .putInt("height",height).putBoolean("aspect",aspect.isChecked).apply()
-                apply(AnchorPlacement.Spec(anchor,width,height,aspect.isChecked))
-            }.show()
+        dialog.show()
+        // The footer stays available while the controls scroll on shorter handsets.
+        dialog.window?.setLayout(-1, (context.resources.displayMetrics.heightPixels*.82f).toInt())
+        return dialog
+    }
+
+    private class AnchorPreview(context:Context):View(context) {
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        private var snapshot:AnchorWorkspace?=null
+        private var selected:Int?=null
+        private var proposed:DexTasks.Bounds?=null
+        fun show(w:AnchorWorkspace?,id:Int?,p:DexTasks.Bounds?) { snapshot=w; selected=id; proposed=p; invalidate() }
+        override fun onDraw(canvas:Canvas) {
+            super.onDraw(canvas)
+            val w=snapshot ?: return
+            if(w.work.width<=0 || w.work.height<=0 || width<=8 || height<=8) return
+            val scale=minOf((width-8f)/w.work.width,(height-8f)/w.work.height)
+            val x=(width-w.work.width*scale)/2
+            val y=(height-w.work.height*scale)/2
+            fun rect(b:DexTasks.Bounds)=RectF(x+(b.left-w.work.left)*scale,y+(b.top-w.work.top)*scale,
+                x+(b.right-w.work.left)*scale,y+(b.bottom-w.work.top)*scale)
+            paint.style=Paint.Style.FILL; paint.color=Color.rgb(29,32,38); canvas.drawRect(rect(w.work),paint)
+            canvas.save(); canvas.clipRect(rect(w.work))
+            w.tasks.forEach { task ->
+                paint.style=Paint.Style.FILL; paint.color=Color.rgb(60,64,72); canvas.drawRect(rect(task.bounds),paint)
+                paint.style=Paint.Style.STROKE; paint.strokeWidth=if(task.id==selected) 3f else 1f
+                paint.color=Color.WHITE; canvas.drawRect(rect(task.bounds),paint)
+            }
+            proposed?.let { b ->
+                paint.style=Paint.Style.STROKE; paint.strokeWidth=4f; paint.color=Color.rgb(90,170,255)
+                canvas.drawRect(rect(b),paint)
+            }
+            canvas.restore()
+        }
     }
 }

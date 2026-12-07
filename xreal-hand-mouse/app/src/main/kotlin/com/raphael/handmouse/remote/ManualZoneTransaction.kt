@@ -13,6 +13,7 @@ internal class ManualZoneTransaction(
     private val live: ()->Boolean,
     private val later: (Long,()->Unit)->Unit,
     private val log: (String)->Unit,
+    private val onVerified: (List<DexTasks.Task>)->Unit = {},
     private val complete: (String,Set<Int>)->Unit,
 ) {
     private val expected = initial.associateBy { it.id }.toMutableMap()
@@ -54,7 +55,8 @@ internal class ManualZoneTransaction(
     private fun same(tasks: List<DexTasks.Task>?, task: DexTasks.Task): DexTasks.Task? =
         tasks?.singleOrNull { it.id==task.id && it.component==task.component && it.displayId==task.displayId }
     private fun consistent(tasks: List<DexTasks.Task>?) =
-        tasks!=null && tasks.size==expected.size && tasks.all { expected[it.id]==it }
+        tasks!=null && tasks.size==expected.size && tasks.distinctBy { it.id }.size==tasks.size &&
+            tasks.all { expected[it.id]==it }
 
     fun run() {
         read { tasks ->
@@ -64,7 +66,10 @@ internal class ManualZoneTransaction(
 
     // Each verified readback is also the preflight snapshot for the following move.
     private fun next(index: Int) {
-        if(index==plan.moves.size) { finish(plan.reason+" · BOUNDS_VERIFIED"); return }
+        if(index==plan.moves.size) {
+            onVerified(expected.values.sortedBy { it.id })
+            finish(plan.reason+" · BOUNDS_VERIFIED"); return
+        }
         val move=plan.moves[index]
         val before=expected[move.task.id]
         if(before==null || before!=move.task) { rollback("TASK_CHANGED"); return }
