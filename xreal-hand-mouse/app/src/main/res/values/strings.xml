@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">XREAL Eye Tools</string>
+    <string name="app_name">XREAL Tool</string>
     <string name="notif_channel_capture">Eye camera capture</string>
     <string name="notif_capture_text">Capturing eye camera</string>
     <string name="status_idle">Needs access</string>
@@ -37,7 +37,7 @@
     <string name="setup_onetime_note">If the glasses won\'t connect, tap 1 then 2 again. With auto-connect on in Settings, the USB prompt appears a few seconds after you plug in.</string>
     <string name="status_permissions_ready">Ready</string>
     <string name="countdown_accept_usb_prompt">Accept the USB prompt now — %1$ds</string>
-    <string name="accessibility_steps">1. Tap \"Open Accessibility Settings\" below\n2. Find \"XREAL Eye Tools\" in the list\n3. Enable it and confirm</string>
+    <string name="accessibility_steps">1. Tap \"Open Accessibility Settings\" below\n2. Find \"XREAL Tool\" in the list\n3. Enable it and confirm</string>
     <string name="section_gestures">GESTURES</string>
     <string name="gestures_list">Move hand — cursor (trackpad style)\nShort pinch or fist — tap; two short pinches — double tap\nHold pinch and move — drag\nStationary long pinch — menu; move left/up/right, then pinch to confirm\nFist in menu — cancel; hold fist 2s to recenter cursor (setting, off by default)</string>
     <string name="section_voice_commands">VOICE COMMANDS</string>
@@ -278,7 +278,7 @@
         <item>300</item>
     </string-array>
     <string name="remote_overlay_permission_title">Remote: display over other apps</string>
-    <string name="remote_overlay_permission_needed">Enable Eye Tools under Settings → Remote: display over other apps. This keeps the Remote below the notification shade.</string>
+    <string name="remote_overlay_permission_needed">Enable XREAL Tool under Settings → Remote: display over other apps. This keeps the Remote below the notification shade.</string>
     <string name="remote_overlay_permission_granted">Allowed. The Remote uses the normal application overlay layer.</string>
     <string name="settings_dimming_title">Dimming settings</string>
     <string name="pref_cat_display">Display</string>
@@ -370,4 +370,35 @@
     <string name="pref_remote_tap_drag">Tap, then touch and slide to drag</string>
     <string name="pref_remote_tap_drag_sum">On the Remote touchpad, a touch that lands right after a tap (within 0.25 s) and slides drags from where it landed, like a laptop touchpad. Lifting it without sliding is a double click. Holding still before sliding drags either way.</string>
     <string name="tile_outdoor_fx">Outdoor FX · DeX Lift</string>
+    <string name="settings_section_collapsed">Collapsed</string>
+    <string name="settings_section_expanded">Expanded</string>
+    <string name="settings_subtitle">Connections and device controls</string>
+    <string name="settings_back">Back</string>
+    <string name="section_hint_hand">Tracking · pointer · sensitivity</string>
+    <string name="section_hint_gestures">Pinch · palm · hand actions</string>
+    <string name="section_hint_recorder">Video · audio · storage</string>
+    <string name="section_hint_buttons">Button mappings</string>
+    <string name="section_hint_display">Dimming · DeX · readability</string>
+    <string name="section_hint_background">Keep-alive · automatic connection</string>
+    <string name="section_hint_remote">Touchpad and remote behavior</string>
+    <string name="section_hint_audio">USB and external audio</string>
+    <string name="section_hint_advanced">Fine tracking controls</string>
+    <string name="shizuku_setup_title">Shizuku</string>
+    <string name="shizuku_ready">Connected · permission granted</string>
+    <string name="shizuku_missing">Not installed</string>
+    <string name="shizuku_stopped">Service not running</string>
+    <string name="shizuku_old">Update Shizuku (API v11+)</string>
+    <string name="shizuku_permission_needed">Running · permission needed</string>
+    <string name="shizuku_denied">Permission denied · manage in Shizuku</string>
+    <string name="shizuku_unknown">Connection not verified</string>
+    <string name="shizuku_requesting">Waiting for permission</string>
+    <string name="shizuku_request_permission">Grant permission</string>
+    <string name="shizuku_open_manager">Open Shizuku</string>
+    <string name="shizuku_refresh">Refresh</string>
+    <string name="shizuku_install">Install guide</string>
+    <string name="shizuku_official_site">Official website</string>
+    <string name="shizuku_install_guide">Install Shizuku from its official source, start it using its instructions, then return here. No automatic privileged service startup or permission grant.</string>
+    <string name="shizuku_action_failed">Unable to open or request Shizuku. Check the service and try again.</string>
+    <string name="shizuku_home_action">Shizuku setup</string>
+    <string name="shizuku_description">Optional for advanced DeX window and system controls.</string>
 </resources>

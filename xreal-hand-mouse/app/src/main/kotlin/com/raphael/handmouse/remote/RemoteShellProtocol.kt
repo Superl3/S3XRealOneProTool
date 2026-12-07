@@ -29,6 +29,9 @@ internal object RemoteShellProtocol {
     /** Oneway: the callback binder to forget. */
     const val TRANSACTION_TOUCH_UNSUBSCRIBE = Binder.FIRST_CALL_TRANSACTION + 46
 
+    /** Read-only aggregate audio capability probe. At most two app UIDs; no audio setter. */
+    const val TRANSACTION_ZONE_AUDIO_PROBE = Binder.FIRST_CALL_TRANSACTION + 47
+
     /** The interface of the app's touch callback, which the shell calls. */
     const val CALLBACK_DESCRIPTOR = "io.github.xrealeyetools.remote.ITouchCallback"
 

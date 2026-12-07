@@ -2,7 +2,7 @@
 <resources>
     <string name="zone_button">Zone</string>
     <string name="zone_cancel_short">취소</string>
-    <string name="zone_description">누르기: 맨 앞 창 배치 · 길게 눌렀다 떼기: 열린 창 자동 배치</string>
+    <string name="zone_description">고정 Zone으로 맨 앞 창 이동</string>
     <string name="zone_count_less">Zone 수 줄이기</string>
     <string name="zone_count_more">Zone 수 늘리기</string>
     <string name="zone_available_minimum">사용 가능 %1$d개 · 최소 창 %2$d×%3$d px</string>
@@ -22,7 +22,7 @@
     <string name="zone_target_current">대상 창: %1$s · 현재 %2$d번</string>
     <string name="zone_help_short">도움말</string>
     <string name="zone_help_title">Zone 사용법</string>
-    <string name="zone_help_body">Zone 탭: 맨 앞 창 이동 · 길게: 열린 창 배치\n중앙 위·아래를 눌러 켜고 끄거나 손잡이를 끌어 크기를 조절하세요. 손을 떼면 적용합니다.</string>
+    <string name="zone_help_body">고급 설정에서 Zone 개별 이동 또는 Zone 일괄 배치를 선택하세요.\n일반 창 위치·크기는 리모컨의 창 메뉴에서 조절합니다.\n고정 Zone 설정 지도는 별도의 드래그 편집을 지원합니다.</string>
     <string name="zone_empty">비어 있음</string>
     <string name="zone_ambiguous">여러 창</string>
     <string name="zone_cell_description">Zone %1$d: %2$s</string>

@@ -16,7 +16,8 @@ internal class DexDisplayTuner(
     otherBusy: () -> Boolean, private val modeInfo: () -> String,
     onChanged: () -> Unit,
 ) {
-    data class Target(val id: Int, val usbDeviceId: Int, val name: String)
+    data class Target(val id: Int, val usbDeviceId: Int, val name: String,
+                      val usbGeneration: Long = 0, val physicalModeId: Int = 0, val hardwareEpoch: Long = 0)
     private val prefs = context.getSharedPreferences("dex_display_trial_recovery", Context.MODE_PRIVATE)
     private val handler = Handler(Looper.getMainLooper())
     private var ownedRecoveryToken: String? = null
@@ -41,7 +42,7 @@ internal class DexDisplayTuner(
         DexTuneUiState.publish(DexTuneUiState.State())
     }
     private val controller = DexDisplayTrial(
-        target = { target()?.let { DexDisplayTrial.Target(it.id, it.usbDeviceId, it.name) } },
+        target = { target()?.let { DexDisplayTrial.Target(it.id, it.usbDeviceId, it.name, it.usbGeneration, it.physicalModeId, it.hardwareEpoch) } },
         permission = { bridge().permissionGranted }, otherBusy = otherBusy,
         command = { args, valid, result -> bridge().runCommandIf(args, valid, result) },
         later = { delay, action -> handler.postDelayed({ action() }, delay) },

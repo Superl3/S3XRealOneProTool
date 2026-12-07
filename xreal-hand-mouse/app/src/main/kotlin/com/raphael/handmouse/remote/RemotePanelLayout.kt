@@ -3,6 +3,17 @@ package com.raphael.handmouse.remote
 /** Pure upright-dp budget for a single handedness-selectable action rail. */
 internal object RemotePanelLayout {
     const val RAIL_GAP_DP = 6
+    const val EDITOR_ROW_DP = 48
+
+    /** Extra room only for the window menu; compact rotated screens scroll as a fallback. */
+    fun editorHeightDp(usableHeightDp:Int):Int =
+        (usableHeightDp - PANEL_PADDING_DP - 8).coerceIn(1,320)
+
+    fun speedStep(value:Float,delta:Int,min:Float,max:Float):Float {
+        require(delta==1 || delta==-1)
+        require(value.isFinite() && min.isFinite() && max.isFinite() && min<=max)
+        return (kotlin.math.round(value*20+delta)/20).coerceIn(min,max)
+    }
     private const val RAIL_DEFAULT_DP = 48
     private const val RAIL_MIN_DP = 36
     private const val PAD_MIN_DP = 172

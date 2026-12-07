@@ -3,7 +3,10 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <PreferenceCategory android:title="@string/pref_cat_hand">
+    <com.raphael.handmouse.ShizukuSetupPreference android:key="shizuku_setup"
+        android:title="@string/shizuku_setup_title" />
+
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_hand" android:title="@string/pref_cat_hand">
         <SwitchPreferenceCompat
             android:key="hm_tracking_enabled"
             android:defaultValue="true"
@@ -48,7 +51,7 @@
             android:summary="@string/pref_ignore_bottom_sum"
             android:dependency="hm_tracking_enabled" />
 
-        <PreferenceScreen
+        <com.raphael.handmouse.ExpandableSettingsCategory
             android:key="hm_advanced"
             android:title="@string/pref_cat_advanced"
             android:summary="@string/pref_cat_advanced_sum"
@@ -92,11 +95,11 @@
                 android:defaultValue="false"
                 android:title="@string/pref_world_pinch"
                 android:summary="@string/pref_world_pinch_sum" />
-        </PreferenceScreen>
-    </PreferenceCategory>
+        </com.raphael.handmouse.ExpandableSettingsCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory
-        android:title="@string/pref_cat_gestures"
+    <com.raphael.handmouse.ExpandableSettingsCategory
+        android:key="section_gestures" android:title="@string/pref_cat_gestures"
         android:dependency="hm_tracking_enabled">
         <SwitchPreferenceCompat
             android:key="hm_gesture_hints"
@@ -159,9 +162,9 @@
             android:entryValues="@array/dataset_label_values"
             android:title="@string/pref_dataset_label"
             android:summary="@string/pref_dataset_label_sum" />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_recorder">
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_recorder" android:title="@string/pref_cat_recorder">
         <ListPreference
             android:key="rec_stream"
             android:defaultValue="mjpeg"
@@ -237,9 +240,9 @@
             android:key="add_tiles"
             android:title="@string/btn_add_tiles"
             android:summary="@string/pref_add_tiles_sum" />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_buttons">
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_buttons" android:title="@string/pref_cat_buttons">
         <Preference
             android:key="btn_record"
             android:title="@string/pref_btn_record" />
@@ -253,9 +256,9 @@
             android:key="btn_clear"
             android:title="@string/pref_btn_clear"
             android:summary="@string/pref_btn_clear_sum" />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory android:key="display_settings" android:title="@string/pref_cat_display">
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="display_settings" android:title="@string/pref_cat_display">
         <Preference android:key="remote_action_guide" android:title="@string/native_dex_guide_title"
             android:summary="@string/fov_remote_guide" />
         <Preference android:key="aura_network_camera" android:title="Aura direct camera research" android:summary="Probe USB Ethernet video candidates (read-only; no activation)" />
@@ -309,9 +312,9 @@
             android:key="dim_window_readability_note"
             android:title="작은 창 가독성 안내"
             android:summary="계조 보존은 작은 창의 소프트웨어 디밍만 제외합니다. 3/6/10%는 창 내부에만 약한 백색 블렌딩을 추가하며 진짜 암부 보정·감마가 아닙니다. 최대화 창·바탕화면·독은 제외합니다. 렌즈 차광은 변경하지 않습니다." />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_background">
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_background" android:title="@string/pref_cat_background">
         <Preference
             android:key="remote_overlay_permission"
             android:title="@string/remote_overlay_permission_title"
@@ -334,21 +337,21 @@
             android:defaultValue="true"
             android:title="@string/pref_start_on_connect"
             android:summary="@string/pref_start_on_connect_sum" />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_remote">
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_remote" android:title="@string/pref_cat_remote">
         <SwitchPreferenceCompat
             android:key="remote_tap_drag"
             android:defaultValue="true"
             android:title="@string/pref_remote_tap_drag"
             android:summary="@string/pref_remote_tap_drag_sum" />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 
-    <PreferenceCategory android:title="@string/pref_cat_audio">
+    <com.raphael.handmouse.ExpandableSettingsCategory android:key="section_audio" android:title="@string/pref_cat_audio">
         <SwitchPreferenceCompat
             android:key="audio_block_usb_when_external"
             android:defaultValue="true"
             android:title="@string/pref_block_usb_audio"
             android:summary="@string/pref_block_usb_audio_sum" />
-    </PreferenceCategory>
+    </com.raphael.handmouse.ExpandableSettingsCategory>
 </PreferenceScreen>

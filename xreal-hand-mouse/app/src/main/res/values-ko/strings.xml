@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Eye Tools fork: 한국어. 여기 없는 문자열은 values/strings.xml(영어)로 대체됩니다. -->
 <resources>
-    <string name="app_name">XREAL Eye Tools</string>
+    <string name="app_name">XREAL Tool</string>
     <string name="notif_channel_capture">Eye 카메라 캡처</string>
     <string name="notif_capture_text">Eye 카메라 캡처 중</string>
-    <string name="accessibility_steps">1. 아래 \"접근성 설정 열기\"를 누르세요\n2. 목록에서 \"XREAL Eye Tools\"를 찾으세요\n3. 켜고 확인하세요</string>
+    <string name="accessibility_steps">1. 아래 \"접근성 설정 열기\"를 누르세요\n2. 목록에서 \"XREAL Tool\"를 찾으세요\n3. 켜고 확인하세요</string>
     <string name="btn_open_accessibility_settings">접근성 설정 열기</string>
     <string name="gestures_list">손 이동 — 커서 (트랙패드 방식)\n짧은 핀치 또는 주먹 — 탭, 짧은 핀치 두 번 — 더블탭\n핀치 유지하며 이동 — 드래그\n제자리에서 롱 핀치 — 메뉴 → 손을 좌/상/우로 → 핀치로 확정\n메뉴에서 주먹 — 취소, 주먹 2초 유지 — 커서 중앙 정렬 (설정, 기본 꺼짐)</string>
 
@@ -232,7 +232,7 @@
         <item>1/30초 — 밤에 가장 밝음, 움직임 번짐 (프레임이 절반으로 줄 수 있음)</item>
     </string-array>
     <string name="remote_overlay_permission_title">리모트: 다른 앱 위에 표시</string>
-    <string name="remote_overlay_permission_needed">Eye Tools 설정 → 리모트: 다른 앱 위에 표시 권한을 허용하세요. 리모트가 알림창 아래에 표시됩니다.</string>
+    <string name="remote_overlay_permission_needed">XREAL Tool 설정 → 리모트: 다른 앱 위에 표시 권한을 허용하세요. 리모트가 알림창 아래에 표시됩니다.</string>
     <string name="remote_overlay_permission_granted">허용됨. 리모트는 일반 앱 오버레이 레이어에 표시됩니다.</string>
     <string name="settings_dimming_title">디밍 세부 설정</string>
     <string name="pref_cat_display">디스플레이</string>
@@ -311,4 +311,35 @@
     <string name="pref_remote_tap_drag">탭 후 다시 대고 밀어 드래그</string>
     <string name="pref_remote_tap_drag_sum">Remote 터치패드에서 탭한 직후(0.25초 안)에 다시 대고 밀면 노트북 터치패드처럼 닿은 곳부터 드래그합니다. 밀지 않고 떼면 더블 클릭입니다. 길게 누른 뒤 밀기는 이 설정과 관계없이 드래그입니다.</string>
     <string name="tile_outdoor_fx">야외 FX · DeX 암부 밝히기</string>
+    <string name="settings_section_collapsed">접힘</string>
+    <string name="settings_section_expanded">펼침</string>
+    <string name="settings_subtitle">연결 및 기기 제어</string>
+    <string name="settings_back">뒤로</string>
+    <string name="section_hint_hand">손 추적 · 커서 · 감도</string>
+    <string name="section_hint_gestures">핀치 · 손바닥 · 손동작</string>
+    <string name="section_hint_recorder">영상 · 음성 · 저장</string>
+    <string name="section_hint_buttons">하드웨어 버튼 매핑</string>
+    <string name="section_hint_display">디밍 · DeX · 가독성</string>
+    <string name="section_hint_background">연결 유지 · 자동 연결</string>
+    <string name="section_hint_remote">터치패드 · 리모컨 동작</string>
+    <string name="section_hint_audio">USB · 외부 음향</string>
+    <string name="section_hint_advanced">세부 손 추적 조정</string>
+    <string name="shizuku_setup_title">Shizuku</string>
+    <string name="shizuku_ready">연결됨 · 권한 허용</string>
+    <string name="shizuku_missing">설치되지 않음</string>
+    <string name="shizuku_stopped">서비스 실행 필요</string>
+    <string name="shizuku_old">Shizuku 업데이트 필요 (API v11 이상)</string>
+    <string name="shizuku_permission_needed">실행 중 · 권한 필요</string>
+    <string name="shizuku_denied">권한 거부됨 · Shizuku에서 관리</string>
+    <string name="shizuku_unknown">연결 상태 미확인</string>
+    <string name="shizuku_requesting">권한 응답 대기</string>
+    <string name="shizuku_request_permission">권한 요청</string>
+    <string name="shizuku_open_manager">Shizuku 열기</string>
+    <string name="shizuku_refresh">새로고침</string>
+    <string name="shizuku_install">설치 안내</string>
+    <string name="shizuku_official_site">공식 사이트</string>
+    <string name="shizuku_install_guide">공식 경로에서 Shizuku를 설치하고 앱의 안내에 따라 서비스를 실행한 뒤 돌아오세요. 관리자 서비스나 권한을 자동으로 활성화하지 않습니다.</string>
+    <string name="shizuku_action_failed">Shizuku 실행 또는 권한 요청에 실패했습니다. 서비스 상태를 확인하세요.</string>
+    <string name="shizuku_home_action">Shizuku 설정</string>
+    <string name="shizuku_description">고급 DeX 창 및 시스템 제어에 사용하는 선택 기능입니다.</string>
 </resources>

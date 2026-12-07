@@ -1,6 +1,6 @@
-# XREAL Eye Tools 설치 가이드
+# XREAL Tool 설치 가이드
 
-대상: **XREAL One Pro + Eye**, **Android 14 이상 arm64 휴대폰**, Samsung DeX 사용 환경. 현재 APK는 `0.7.1-eyetools`입니다.
+대상: **XREAL One Pro + Eye**, **Android 14 이상 arm64 휴대폰**, Samsung DeX 사용 환경. 기존 배포 APK는 `0.7.1-eyetools`이며 이전 앱 이름(XREAL Eye Tools)이 표시될 수 있습니다.
 
 ## 휴대폰에 APK 설치
 

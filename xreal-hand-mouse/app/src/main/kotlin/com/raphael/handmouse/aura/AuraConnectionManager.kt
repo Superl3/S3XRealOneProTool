@@ -58,7 +58,10 @@ internal class AuraConnectionManager private constructor(context: Context) {
         override fun onAvailable(network: Network) { refresh() }
         override fun onLost(network: Network) {
             synchronized(lock) {
-                if (state.routes.any { it.network == network }) invalidateLocked()
+                if (state.routes.any { it.network == network }) {
+                    AuraDiagnostics.event(app,AuraDiagnostics.Event.WIRED_ROUTE_LOST)
+                    invalidateLocked()
+                }
             }
             refresh()
         }
@@ -69,6 +72,8 @@ internal class AuraConnectionManager private constructor(context: Context) {
         override fun onReceive(context: Context, intent: Intent) {
             val d = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
             if (!AuraCameraPolicy.isAura(d.vendorId, d.productId)) return
+            AuraDiagnostics.event(app,if(intent.action==UsbManager.ACTION_USB_DEVICE_DETACHED)
+                AuraDiagnostics.Event.USB_DETACHED else AuraDiagnostics.Event.USB_ATTACHED)
             synchronized(lock) { invalidateLocked() }
             refresh()
         }
@@ -106,9 +111,10 @@ internal class AuraConnectionManager private constructor(context: Context) {
         val routes = if (identity == null) emptyList() else runCatching {
             cm.allNetworks.flatMap { n ->
                 val caps = cm.getNetworkCapabilities(n) ?: return@flatMap emptyList()
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-                    !(caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                      caps.hasTransport(NetworkCapabilities.TRANSPORT_USB))) return@flatMap emptyList()
+                if (!AuraLinkPolicy.eligibleTransport(
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_USB),
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))) return@flatMap emptyList()
                 val lp = cm.getLinkProperties(n) ?: return@flatMap emptyList()
                 val iface = lp.interfaceName ?: return@flatMap emptyList()
                 lp.linkAddresses.mapNotNull { link ->
@@ -124,7 +130,7 @@ internal class AuraConnectionManager private constructor(context: Context) {
                 i.interfaceClass == 14 && i.interfaceSubclass == 2
             }
         } ?: false
-        if (identity != state.device || routes != state.routes) {
+        if (identity != state.device || routes != state.routes || uvc != state.uvc) {
             invalidateLocked()
         }
         state = State(state.generation, identity, routes, uvc)

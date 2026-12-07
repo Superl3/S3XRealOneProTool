@@ -17,9 +17,12 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_SHOW_HELP = "show_zone_help"
         const val EXTRA_SHOW_TUNING = "show_display_tuning"
+        const val EXTRA_SHOW_ANCHORS = "show_anchor_picker"
     }
 
     private var helpDialog: AlertDialog? = null
+    private var anchorDialog: AlertDialog? = null
+    private var anchorReadToken = 0
     private lateinit var draft: FovZones.Config
     private var requestedCount = 4
     private lateinit var preview: ZoneLayoutPreview
@@ -86,7 +89,11 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         body.addView(zoneSection)
         body.addView(tuningSection)
         fun text(id: Int, size: Float = 14f) = TextView(this).apply { setText(id); textSize = size }
-        zoneSection.addView(text(R.string.remote_action_zones, 23f))
+        zoneSection.addView(Button(this).apply {
+            setText(R.string.anchor_title)
+            setOnClickListener { openAnchorDialog() }
+        })
+        zoneSection.addView(text(R.string.anchor_legacy, 23f))
         preview = ZoneLayoutPreview(this) { next, commit ->
             draft = next
             if (commit) applyDraft() else refreshPreview()
@@ -153,8 +160,28 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         zoneSection.addView(restoreButton)
         status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         zoneSection.addView(status)
-        tuningSection.addView(text(R.string.fov_tuning_title, 23f))
-        tuningSection.addView(text(R.string.fov_tuning_guide))
+        tuningSection.addView(LinearLayout(this).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(text(R.string.fov_tuning_title,23f),LinearLayout.LayoutParams(0,-2,1f))
+            addView(ImageButton(this@FovZoneSettingsActivity).apply {
+                setImageResource(R.drawable.ic_info)
+                contentDescription=getString(R.string.cd_show_description)
+                setPadding(dp(12),dp(12),dp(12),dp(12))
+                scaleType=ImageView.ScaleType.FIT_CENTER
+                setOnClickListener {
+                    AlertDialog.Builder(this@FovZoneSettingsActivity)
+                        .setTitle(R.string.fov_tuning_title).setMessage(R.string.fov_tuning_guide)
+                        .setPositiveButton(android.R.string.ok,null).show()
+                }
+            },LinearLayout.LayoutParams(dp(48),dp(48)))
+        })
+        tuningSection.addView(Button(this).apply {
+            text="Aura hardware / IMU / diagnostics"
+            setOnClickListener {
+                if(!DexTuneUiState.value.busy && !DexTuneUiState.value.confirming && !FovZoneUiState.value.busy)
+                    startActivity(Intent(this@FovZoneSettingsActivity,com.raphael.handmouse.aura.AuraHardwareActivity::class.java))
+            }
+        })
         tuningSection.addView(Button(this).apply {
             setText(R.string.remote_action_zones)
             setOnClickListener { showSection(tuning = false) }
@@ -192,6 +219,67 @@ class FovZoneSettingsActivity : AppCompatActivity() {
         tuneUndo.setText(R.string.fov_tune_undo_short)
         tuningSection.addView(tuneTry1200)
         tuningSection.addView(tuneChoice)
+        // Manual profile selection only. Loading a preset never changes wm state; the existing
+        // explicit timed DPI trial is still the only apply path.
+        val dpiPrefs=getSharedPreferences("dex_anchor_placement",MODE_PRIVATE)
+        val korean=resources.configuration.locales[0].language=="ko"
+        fun tr(ko:String,en:String)=if(korean) ko else en
+        var dpiProfile=AnchorQuickPolicy.Profile.FLAT
+        var profileReadToken=0
+        val profileStatus=TextView(this).apply {
+            text=tr("DPI 프로필 (수동 선택 · 아직 불러오지 않음)","DPI profile (manual; not loaded)")
+        }
+        tuningSection.addView(profileStatus)
+        val profileButtons=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        val profileNames=listOf("2D","UW","SBS")
+        fun selectDpiProfile(profile:AnchorQuickPolicy.Profile) {
+            dpiProfile=profile
+            val saved=AnchorQuickPolicy.dpiPreset(dpiPrefs.getString(AnchorQuickPolicy.dpiKey(profile),null))
+            val choice=saved ?: DexDisplayOverrides.Preset.RESET_DPI
+            tuneChoice.setSelection(otherPresets.indexOf(choice))
+            profileStatus.text=profileNames[profile.ordinal]+": "+if(saved==null)
+                tr("미저장 · 기본 복원 선택됨","not saved; reset selected")
+                else getString(saved.labelRes)+tr(" · 불러오기만 함"," · loaded only")
+        }
+        AnchorQuickPolicy.Profile.entries.forEachIndexed { index,profile ->
+            val button=Button(this).apply {
+                text=profileNames[index]; minHeight=dp(48)
+                setOnClickListener { profileReadToken++; selectDpiProfile(profile) }
+            }
+            configControls+=button
+            profileButtons.addView(button,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        tuningSection.addView(profileButtons)
+        tuningSection.addView(Button(this).apply {
+            text=tr("현재 하드웨어 모드 프로필 읽기","Read current hardware mode profile"); minHeight=dp(48)
+            setOnClickListener {
+                val token=++profileReadToken
+                val service=HandMouseAccessibilityService.instance
+                profileStatus.text=tr("하드웨어 모드 조회 중","Reading hardware mode")
+                val started=service?.detectAuraProfile { profile ->
+                    if(token==profileReadToken && !isFinishing && !isDestroyed) {
+                        if(profile==null) profileStatus.text=tr("모드 확인 실패 · 자동 적용 없음","Mode unknown; nothing applied")
+                        else selectDpiProfile(profile)
+                    }
+                }==true
+                if(!started)profileStatus.text=tr("Aura 연결 또는 제어 상태 확인","Check Aura connection or busy state")
+            }
+            configControls+=this
+        })
+        tuningSection.addView(Button(this).apply {
+            text=tr("선택 DPI 프로필에 저장","Save selected DPI to profile"); minHeight=dp(48)
+            setOnClickListener {
+                val preset=otherPresets.getOrNull(tuneChoice.selectedItemPosition)
+                if(preset==null || preset.resolution) {
+                    profileStatus.text=tr("DPI 항목만 저장할 수 있습니다.","Only DPI presets can be saved.")
+                } else {
+                    dpiPrefs.edit().putString(AnchorQuickPolicy.dpiKey(dpiProfile),preset.name).apply()
+                    profileStatus.text=profileNames[dpiProfile.ordinal]+": "+getString(preset.labelRes)+
+                        tr(" · 저장됨 (적용 아님)"," · saved, not applied")
+                }
+            }
+            configControls+=this
+        })
         tuningSection.addView(tuneTry)
         tuningSection.addView(tuneRead)
         tuneStatus = TextView(this).apply { setTextIsSelectable(true) }
@@ -254,7 +342,24 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     private fun openRequestedSection(intent: Intent, initial: Boolean = false) {
         val tuning = intent.getBooleanExtra(EXTRA_SHOW_TUNING, false)
         intent.removeExtra(EXTRA_SHOW_TUNING)
-        if (tuning || !initial) showSection(tuning, refresh = tuning)
+        val anchors = intent.getBooleanExtra(EXTRA_SHOW_ANCHORS, false)
+        intent.removeExtra(EXTRA_SHOW_ANCHORS)
+        if (tuning || anchors || !initial) showSection(tuning && !anchors, refresh = tuning && !anchors)
+        if (anchors) scroll.post { openAnchorDialog() }
+    }
+
+    private fun openAnchorDialog() {
+        if (isFinishing || isDestroyed || anchorDialog?.isShowing == true) return
+        val svc = HandMouseAccessibilityService.instance
+        val token = ++anchorReadToken
+        val accepted = svc?.readAnchorWorkspace { workspace ->
+            if (token != anchorReadToken || isFinishing || isDestroyed) return@readAnchorWorkspace
+            if (workspace == null) Toast.makeText(this,R.string.anchor_failed,Toast.LENGTH_LONG).show()
+            else anchorDialog = AnchorPlacementDialog.show(this, workspace) { snapshot, action, result ->
+                svc.requestAnchorPlacement(snapshot,action,result)
+            }
+        } ?: false
+        if (!accepted) Toast.makeText(this,R.string.anchor_failed,Toast.LENGTH_LONG).show()
     }
 
     private fun showSection(tuning: Boolean, refresh: Boolean = false) {
@@ -293,6 +398,9 @@ class FovZoneSettingsActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        anchorReadToken++
+        anchorDialog?.dismiss()
+        anchorDialog = null
         DexTuneUiState.remove(tuneListener)
         FovZoneUiState.remove(stateListener)
         super.onStop()

@@ -11,12 +11,13 @@
     <string name="native_dex_ready_basic">리모컨 준비 완료 · 창 배치와 화면 조정에는 Shizuku가 필요해요.</string>
     <string name="native_dex_enable_accessibility">리모컨 접근성 켜기</string>
     <string name="native_dex_allow_overlay">폰 리모컨 표시 허용</string>
-    <string name="native_dex_open_remote">리모컨 열기</string>
-    <string name="native_dex_open_fov">창 배치 · DPI / 해상도</string>
+    <string name="native_dex_open_remote">터치패드 오버레이 다시 열기</string>
+    <string name="native_dex_open_fov">고급 배치 · 해상도 / DPI</string>
     <string name="native_dex_open_failed">리모컨이 아직 준비되지 않았어요. DeX 연결과 권한을 확인한 뒤 다시 시도하세요.</string>
     <string name="native_dex_display_details">%1$s · 물리 출력 %2$d × %3$d @ %4$.0f Hz</string>
     <string name="native_camera_state">카메라: %1$s</string>
     <string name="native_camera_idle">카메라: 대기</string>
     <string name="dex_geometry_changed">DeX 크기·DPI·작업 영역이 변경됐어요. 현재 창 상태를 확인하고 다시 배치하세요.</string>
     <string name="dex_window_command_timeout">창 제어 응답 시간이 지났어요. 현재 창 상태를 확인한 뒤 다시 시도하세요.</string>
+    <string name="native_dex_reopen_hint">리모컨을 접었거나 화면에서 사라졌다면 아래 버튼으로 다시 표시하세요.</string>
 </resources>

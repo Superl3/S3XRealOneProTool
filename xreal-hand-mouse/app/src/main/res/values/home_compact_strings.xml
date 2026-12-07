@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_info_dex">DeX connection and controls</string>
+    <string name="home_info_record">Recording details</string>
+    <string name="home_info_capture">Camera connection details</string>
+    <string name="home_info_access">Accessibility instructions</string>
+    <string name="home_dex_waiting">DeX disconnected</string>
+    <string name="home_dex_access">Enable accessibility</string>
+    <string name="home_dex_overlay">Overlay permission needed</string>
+    <string name="home_dex_ready">Remote ready</string>
+    <string name="home_dex_basic">Remote ready · basic</string>
+    <string name="home_layout">Layout / DPI</string>
+    <string name="home_hardware">Aura settings</string>
+    <string name="home_last_recording">Last video</string>
+    <string name="home_capture">Camera</string>
+    <string name="home_connect_options">Connect</string>
+    <string name="home_accessibility">Accessibility</string>
+    <string name="home_guide">Guide</string>
+    <string name="home_preview">Preview</string>
+    <string name="home_more">More</string>
+    <string name="home_log">Logs</string>
+    <string name="home_hide_guide">Close guide</string>
+    <string name="home_hide_preview">Close preview</string>
+    <string name="home_hide_more">Close tools</string>
+    <string name="home_hide_log">Close logs</string>
+    <string name="home_hide_connect">Close</string>
+    <string name="home_remote_open">Open touchpad</string>
+    <string name="home_record_active">REC · %1$s</string>
+    <string name="home_record_active_audio">REC · %1$s · MIC</string>
+</resources>

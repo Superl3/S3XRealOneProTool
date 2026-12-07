@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Transparent alpha glyph for Android themed icons. 108dp layer, 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M34,29 H43 L54,41 L65,29 H74 L60,45 H48 Z M47,65 H53 L43,78 H34 Z M55,65 H61 L74,78 H65 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M31,47 H77 Q83,47 81,53 L78,60 Q76,64 71,64 H63 Q59,64 57,60 Q54,55 51,60 Q49,64 45,64 H37 Q32,64 30,60 L27,53 Q25,47 31,47 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8" android:strokeLineCap="round"
+        android:pathData="M62,52 H74 M62,58 H74"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M70,52 A2.5,2.5 0,1 0,65,52 A2.5,2.5 0,1 0,70,52 Z M73,58 A2.5,2.5 0,1 0,68,58 A2.5,2.5 0,1 0,73,58 Z"/>
+</vector>
