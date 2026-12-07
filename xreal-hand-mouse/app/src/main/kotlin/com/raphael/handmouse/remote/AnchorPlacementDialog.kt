@@ -76,7 +76,8 @@ internal object AnchorPlacementDialog {
             width.text=context.getString(R.string.anchor_width,spec.widthPercent)+
                 if(locked && actualWidthPercent!=null) tr(" · 실제 폭 "," · fitted width ")+actualWidthPercent+"%" else ""
             height.text=if(locked) tr("높이: 비율에 맞춰 자동 조정","Height: automatic with ratio")+
-                if(spec.legacyBox) tr(" · 기존 프리셋 유지"," · legacy preset preserved") else ""
+                if(spec.legacyPortrait) tr(" · 기존 가로 폭 유지"," · legacy width preserved")
+                else if(spec.legacyBox) tr(" · 기존 프리셋 유지"," · legacy preset preserved") else ""
                 else context.getString(R.string.anchor_height,spec.heightPercent)
             val adjustable=!busy && spec.anchor!=AnchorPlacement.Anchor.FULL
             widthButtons.forEach { it.isEnabled=adjustable }
@@ -128,7 +129,7 @@ internal object AnchorPlacementDialog {
                 controls+=button(line,if(delta>0) "+$delta" else "$delta") {
                     // A relative click starts from fitted width, not an out-of-range request.
                     val base=if(isWidth && spec.aspect!=AnchorPlacement.Aspect.FREE)
-                        AnchorPlacement.editBasis(initial.work,spec) else spec.copy(legacyBox=false)
+                        AnchorPlacement.editBasis(initial.work,spec) else spec.copy(legacyBox=false,legacyPortrait=false)
                     spec=if(isWidth) base.copy(widthPercent=AnchorQuickPolicy.step(base.widthPercent,delta))
                          else base.copy(heightPercent=AnchorQuickPolicy.step(base.heightPercent,delta))
                     refresh()
@@ -137,8 +138,8 @@ internal object AnchorPlacementDialog {
             val common=row()
             listOf(10,25,50,75,100).forEach { value ->
                 controls+=button(common,"$value%") {
-                    spec=if(isWidth) spec.copy(widthPercent=value,legacyBox=false)
-                         else spec.copy(heightPercent=value,legacyBox=false)
+                    spec=if(isWidth) spec.copy(widthPercent=value,legacyBox=false,legacyPortrait=false)
+                         else spec.copy(heightPercent=value,legacyBox=false,legacyPortrait=false)
                     refresh()
                 }
             }
@@ -149,7 +150,7 @@ internal object AnchorPlacementDialog {
         AnchorPlacement.Aspect.entries.forEach { ratio ->
             aspects[ratio]=button(ratioRow,if(ratio==AnchorPlacement.Aspect.FREE) tr("자유","Free") else ratio.label) {
                 if(spec.aspect!=ratio)
-                    spec=AnchorPlacement.editBasis(initial.work,spec).copy(aspect=ratio,legacyBox=false)
+                    spec=AnchorPlacement.editBasis(initial.work,spec).copy(aspect=ratio,legacyBox=false,legacyPortrait=false)
                 refresh()
             }
         }

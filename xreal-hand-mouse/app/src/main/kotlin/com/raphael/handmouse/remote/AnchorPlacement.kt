@@ -8,16 +8,17 @@ internal object AnchorPlacement {
         BOTTOM_LEFT(0,2), BOTTOM(1,2), BOTTOM_RIGHT(2,2), FULL(1,1)
     }
     enum class Aspect(val w:Int,val h:Int,val label:String) {
-        FREE(0,0,"Free"), LANDSCAPE(16,9,"16:9"), PORTRAIT(9,16,"9:16");
+        FREE(0,0,"Free"), LANDSCAPE(16,9,"16:9"), PORTRAIT(2,3,"2:3");
         companion object {
             fun stored(name:String?,legacyWide:Boolean):Aspect =
                 entries.singleOrNull { it.name==name } ?: if(legacyWide) LANDSCAPE else FREE
         }
     }
     /** Percent of actual work-area width, not percent of each aspect's own maximum.
-     * legacyBox is used only for previously saved fit-inside presets, never for new edits. */
+     * Legacy flags exist only for saved presets. Old 9:16 portrait presets preserve their
+     * previously fitted horizontal coverage but use the new, shorter 2:3 aspect. */
     data class Spec(val anchor:Anchor,val widthPercent:Int,val heightPercent:Int,val aspect:Aspect,
-                    val legacyBox:Boolean=false) {
+                    val legacyBox:Boolean=false,val legacyPortrait:Boolean=false) {
         constructor(anchor:Anchor,widthPercent:Int,heightPercent:Int,wide16x9:Boolean):
             this(anchor,widthPercent,heightPercent,if(wide16x9) Aspect.LANDSCAPE else Aspect.FREE)
         init { require(widthPercent in 1..100 && heightPercent in 1..100) }
@@ -30,6 +31,14 @@ internal object AnchorPlacement {
         val w=(work.width.toLong()*spec.widthPercent/100).toInt().coerceAtLeast(1)
         val h=(work.height.toLong()*spec.heightPercent/100).toInt().coerceAtLeast(1)
         val ratio=spec.aspect
+        if(spec.legacyPortrait && ratio==Aspect.PORTRAIT && spec.anchor!=Anchor.FULL) {
+            // Before the ratio change, a stored width could have been capped by 9:16.
+            // Preserve that effective width, not the newly available larger maximum.
+            val oldHeight=if(spec.legacyBox) minOf(h,work.height) else work.height
+            val oldUnits=minOf(w/9,oldHeight/16,work.width/9)
+            require(oldUnits>0) { "Legacy portrait preset does not fit" }
+            return Pixels(spec.anchor,oldUnits*9,oldUnits*16,ratio)
+        }
         if(spec.legacyBox && ratio!=Aspect.FREE && spec.anchor!=Anchor.FULL) {
             val units=minOf(w/ratio.w,h/ratio.h)
             require(units>0) { "Legacy preset does not fit" }
@@ -45,8 +54,8 @@ internal object AnchorPlacement {
 
     /** Normalize an old or clamped draft to its actual preview before editing it. */
     fun editBasis(work:DexTasks.Bounds,spec:Spec):Spec {
-        if(spec.anchor==Anchor.FULL) return spec.copy(legacyBox=false)
-        val b=runCatching { bounds(work,spec) }.getOrNull() ?: return spec.copy(legacyBox=false)
+        if(spec.anchor==Anchor.FULL) return spec.copy(legacyBox=false,legacyPortrait=false)
+        val b=runCatching { bounds(work,spec) }.getOrNull() ?: return spec.copy(legacyBox=false,legacyPortrait=false)
         fun percent(value:Int,span:Int)=((100L*value+span/2)/span).coerceIn(1,100).toInt()
         return Spec(spec.anchor,percent(b.width,work.width),percent(b.height,work.height),spec.aspect)
     }

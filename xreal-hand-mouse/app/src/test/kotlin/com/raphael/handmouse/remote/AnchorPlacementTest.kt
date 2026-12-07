@@ -42,11 +42,26 @@ class AnchorPlacementTest {
         val landscape=AnchorPlacement.bounds(work,AnchorPlacement.Spec(a,25,10,AnchorPlacement.Aspect.LANDSCAPE))
         val portrait=AnchorPlacement.bounds(work,AnchorPlacement.Spec(a,25,10,AnchorPlacement.Aspect.PORTRAIT))
         assertEquals(480,landscape.width)
-        assertEquals(477,portrait.width)
+        assertEquals(480,portrait.width)
+        assertEquals(720,portrait.height)
         assertTrue(portrait.height>landscape.height)
         assertEquals(work.right,portrait.right); assertEquals(work.bottom,portrait.bottom)
         val max=AnchorPlacement.bounds(work,AnchorPlacement.Spec(a,100,1,AnchorPlacement.Aspect.PORTRAIT))
-        assertEquals(567,max.width); assertEquals(1008,max.height)
+        assertEquals(680,max.width); assertEquals(1020,max.height)
         assertEquals(work.bottom,max.bottom)
+    }
+    @Test fun legacyPortraitKeepsFittedWidthButShortensHeight() {
+        val a=AnchorPlacement.Anchor.BOTTOM_RIGHT
+        val spec=AnchorPlacement.Spec(a,100,100,AnchorPlacement.Aspect.PORTRAIT,legacyPortrait=true)
+        val old=AnchorPlacement.bounds(work,spec)
+        // 9:16 previously fitted 567 x 1008; 2:3 now uses 566 x 849.
+        assertEquals(566,old.width); assertEquals(849,old.height)
+        assertEquals(work.right,old.right); assertEquals(work.bottom,old.bottom)
+        val box=AnchorPlacement.bounds(work,spec.copy(heightPercent=50,legacyBox=true))
+        // Prior fit-box was 279 x 496, not the new full width.
+        assertEquals(278,box.width); assertEquals(417,box.height)
+        val fresh=AnchorPlacement.bounds(work,spec.copy(legacyPortrait=false))
+        assertEquals(680,fresh.width)
+        assertFalse(AnchorPlacement.editBasis(work,spec).legacyPortrait)
     }
 }

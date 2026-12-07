@@ -32,7 +32,7 @@ class AnchorQuickEditorTest {
     }
     @Test fun portraitFitAndLegacyMigration() {
         val b=AnchorPlacement.bounds(work,AnchorPlacement.Spec(Anchor.BOTTOM_RIGHT,100,100,Aspect.PORTRAIT))
-        assertEquals(9*b.height,16*b.width)
+        assertEquals(2*b.height,3*b.width)
         assertEquals(work.right,b.right); assertEquals(work.bottom,b.bottom)
         assertEquals(Aspect.LANDSCAPE,Aspect.stored(null,true))
         assertEquals(Aspect.FREE,Aspect.stored(null,false))
@@ -68,29 +68,29 @@ class AnchorQuickEditorTest {
             val before=AnchorPlacement.bounds(work,landscape)
             val portrait=AnchorQuickEditor.aspect(landscape,Aspect.PORTRAIT)
             val after=AnchorPlacement.bounds(work,portrait)
-            assertEquals(477,after.width)
-            assertEquals(848,after.height)
-            assertTrue(kotlin.math.abs(before.width-after.width)<16)
+            assertEquals(480,after.width)
+            assertEquals(720,after.height)
+            assertEquals(before.width,after.width)
             assertEquals(work.left+(work.width-after.width)*a.x/2,after.left)
             assertEquals(work.top+(work.height-after.height)*a.y/2,after.top)
             val wide=AnchorQuickEditor.aspect(Pixels(a,after.width,after.height,Aspect.PORTRAIT),Aspect.LANDSCAPE)
-            assertTrue(kotlin.math.abs(AnchorPlacement.bounds(work,wide).width-after.width)<16)
+            assertEquals(before,AnchorPlacement.bounds(work,wide))
         }
     }
     @Test fun portraitOnlyClampsAtRealWorkAreaAndSharesWidthStep() {
         val a=Anchor.BOTTOM_RIGHT
         val huge=Pixels(a,1800,100,Aspect.LANDSCAPE)
         val fit=AnchorPlacement.bounds(work,AnchorQuickEditor.aspect(huge,Aspect.PORTRAIT))
-        assertEquals(567,fit.width); assertEquals(1008,fit.height)
+        assertEquals(680,fit.width); assertEquals(1020,fit.height)
         assertEquals(work.right,fit.right); assertEquals(work.bottom,fit.bottom)
         val landscape=Pixels(a,320,180,Aspect.LANDSCAPE)
-        val portrait=Pixels(a,324,576,Aspect.PORTRAIT)
+        val portrait=Pixels(a,320,480,Aspect.PORTRAIT)
         for(step in listOf(1,5)) {
             val l=AnchorQuickEditor.resize(work,landscape,AnchorQuickEditor.Axis.BOTH,1,step)
             val r=AnchorQuickEditor.resize(work,portrait,AnchorQuickEditor.Axis.BOTH,1,step)
             val desired=work.width*step/100
             assertTrue(kotlin.math.abs(l.width-landscape.width-desired)<=8)
-            assertTrue(kotlin.math.abs(r.width-portrait.width-desired)<=5)
+            assertTrue(kotlin.math.abs(r.width-portrait.width-desired)<=1)
             assertEquals(a,l.anchor); assertEquals(a,r.anchor)
         }
         val max=Pixels(a,fit.width,fit.height,Aspect.PORTRAIT)
