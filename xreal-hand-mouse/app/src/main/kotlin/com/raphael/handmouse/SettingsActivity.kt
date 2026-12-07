@@ -93,7 +93,19 @@ class SettingsActivity : AppCompatActivity() {
         @SuppressLint("RestrictedApi")
         override fun onCreateAdapter(preferenceScreen: PreferenceScreen): RecyclerView.Adapter<*> =
             object : PreferenceGroupAdapter(preferenceScreen) {
+                // Keep original widths for recycled holders. Values must not retain their weak keys.
+                private val originalInfoWidths = java.util.WeakHashMap<View, android.widget.LinearLayout.LayoutParams>()
+
                 override fun onBindViewHolder(holder: PreferenceViewHolder, position: Int) {
+                    val row=holder.itemView as? android.widget.LinearLayout
+                    // Undo our previous bind before AndroidX restores summary visibility and values.
+                    row?.findViewWithTag<View>("eye_pref_info")?.let { old ->
+                        (old.parent as? android.view.ViewGroup)?.removeView(old)
+                    }
+                    if(row!=null) for(i in 0 until row.childCount) {
+                        val child=row.getChildAt(i)
+                        originalInfoWidths.remove(child)?.let { child.layoutParams=it }
+                    }
                     super.onBindViewHolder(holder, position)
                     val pref = getItem(position)
                     val tip = pref?.takeIf { it.summaryProvider == null && it.key !in summaryAlwaysVisibleKeys }
@@ -101,12 +113,29 @@ class SettingsActivity : AppCompatActivity() {
                     TooltipCompat.setTooltipText(holder.itemView, tip)
                     // Only standard horizontal rows get a separate information action. Never
                     // replace the switch, seekbar, list selector or original row click listener.
-                    val row=holder.itemView as? android.widget.LinearLayout
                     if(row!=null && row.orientation==android.widget.LinearLayout.HORIZONTAL) {
-                        row.findViewWithTag<View>("eye_pref_info")?.let { old ->
-                            (old.parent as? android.view.ViewGroup)?.removeView(old)
-                        }
                         if(tip!=null) {
+                            // AndroidX seekbar rows use a MATCH_PARENT content child. Appending
+                            // a fixed-width button without reserving width clipped it on a real
+                            // 1080px/510dpi S25 Edge (only 51 of 153px remained visible).
+                            val children=(0 until row.childCount).map { row.getChildAt(it) }
+                                .filter { it.visibility!=View.GONE }
+                            val params=children.map { it.layoutParams as? android.widget.LinearLayout.LayoutParams }
+                            if(params.any { it==null }) return
+                            val plan=PreferenceInfoRowWidth.plan(params.map {
+                                val p=requireNotNull(it)
+                                PreferenceInfoRowWidth.Child(p.width,p.weight)
+                            })
+                            if(plan==null) return // Unfamiliar row: preserve visible summary.
+                            if(plan>=0) {
+                                val child=children[plan]
+                                val original=child.layoutParams as android.widget.LinearLayout.LayoutParams
+                                originalInfoWidths[child]=original
+                                child.layoutParams=android.widget.LinearLayout.LayoutParams(original).apply {
+                                    width=0
+                                    if(weight<=0f) weight=1f
+                                }
+                            }
                             val size=(48*row.resources.displayMetrics.density+.5f).toInt()
                             val pad=(12*row.resources.displayMetrics.density+.5f).toInt()
                             val info=android.widget.ImageButton(row.context).apply {
