@@ -27,6 +27,8 @@ class AuraHardwareActivity:AppCompatActivity() {
     private var busy=false
     private var ownsDisplay=false
     private var pending:Pending?=null
+    private var imuClient:XrealImuClient?=null
+    private var imuFinish:Runnable?=null
     private lateinit var status:TextView
     private lateinit var route:Spinner
     private lateinit var experimental:CheckBox
@@ -135,9 +137,13 @@ class AuraHardwareActivity:AppCompatActivity() {
         status=TextView(this).apply { setTextIsSelectable(true) }
         body.addView(status)
         body.addView(Button(this).apply {
+            text="IMU 5초 측정 (안경을 정지 상태로 유지)"
+            setOnClickListener { startImuMeasurement() }
+        })
+        body.addView(Button(this).apply {
             text="앱별 좌우 음향 지원 진단 (읽기 전용)"
             setOnClickListener {
-                if(busy || pending!=null || !resumed)return@setOnClickListener
+                if(busy || pending!=null || imuClient!=null || !resumed)return@setOnClickListener
                 val token=lifecycleEpoch
                 isEnabled=false
                 status.text="설치된 오디오 서비스 / 현재 재생 플레이어 확인 중"
@@ -194,6 +200,7 @@ class AuraHardwareActivity:AppCompatActivity() {
     override fun onResume() { super.onResume(); resumed=true; refreshButtons() }
     override fun onPause() {
         resumed=false; lifecycleEpoch++
+        stopImuMeasurement()
         handler.removeCallbacks(trialTick)
         if(!busy) {
             // Only a verified pending trial may continue to recover after this Activity leaves.
@@ -207,6 +214,7 @@ class AuraHardwareActivity:AppCompatActivity() {
         super.onPause()
     }
     override fun onDestroy() {
+        stopImuMeasurement()
         displays.unregisterDisplayListener(listener)
         handler.removeCallbacksAndMessages(null)
         if(!busy) releaseDisplay()
@@ -228,10 +236,10 @@ class AuraHardwareActivity:AppCompatActivity() {
     }
     private fun refreshButtons() {
         if(!::keep.isInitialized) return
-        buttons.forEach { b -> b.isEnabled=resumed && !busy && pending==null &&
+        buttons.forEach { b -> b.isEnabled=resumed && !busy && imuClient==null && pending==null &&
             ((b.tag as? Action)?.reading==true || experimental.isChecked) }
-        route.isEnabled=!busy && pending==null
-        experimental.isEnabled=!busy && pending==null
+        route.isEnabled=!busy && imuClient==null && pending==null
+        experimental.isEnabled=!busy && imuClient==null && pending==null
         val trial=pending
         val now=SystemClock.elapsedRealtime()
         val seconds=trial?.let { ((it.deadline-now).coerceAtLeast(0)+999)/1000 }
@@ -270,8 +278,62 @@ class AuraHardwareActivity:AppCompatActivity() {
                     "\nDeX logical width is capped: check MultiStar high resolutions and existing size reset trial."
                 else "") } ?: "\nNo unique Aura display observed")
     }
+    private fun stopImuMeasurement() {
+        imuFinish?.let(handler::removeCallbacks);imuFinish=null
+        imuClient?.stop();imuClient=null
+    }
+
+    private fun startImuMeasurement() {
+        if(!resumed || busy || pending!=null || imuClient!=null)return
+        val state=runCatching { manager.refresh() }.getOrNull()
+        if(state==null || !state.attached || state.routes.count { it.address.kind==AuraLinkPolicy.Kind.NCM }!=1) {
+            status.text="Aura NCM 연결이 확인되지 않았습니다.";return
+        }
+        val epoch=AuraHardwareGate.modeEpoch.get()
+        val token=lifecycleEpoch
+        val before=output()?.timing
+        val start=System.nanoTime()
+        val measure=com.raphael.handmouse.imu.AuraImuMeasurement(start)
+        val client=XrealImuClient(this,{ measure.failure() }) { sample,local ->
+            measure.sample(sample,local,System.nanoTime())
+        }
+        imuClient=client
+        status.text="5초 IMU 측정 중 · 안경을 정지 상태로 두세요. 기존 IMU reader 공유."
+        refreshButtons()
+        val finish=Runnable {
+            if(imuClient!==client)return@Runnable
+            stopImuMeasurement()
+            if(!resumed || token!=lifecycleEpoch)return@Runnable
+            val same=runCatching { manager.refresh().generation==state.generation }.getOrDefault(false) &&
+                AuraHardwareGate.modeEpoch.get()==epoch && output()?.timing==before
+            if(!same) status.text="측정 중 연결 또는 출력 모드 변경: 결과 폐기."
+            else {
+                val r=measure.result(System.nanoTime())
+                fun f(v:Double?)=v?.takeIf { it.isFinite() }?.let { String.format(java.util.Locale.ROOT,"%.3f",it) } ?: "unknown"
+                status.text="IMU ${r.samples} samples / ${f(r.seconds)} s; failures=${r.failures}; discontinuity=${r.discontinuity}"+
+                    "\nHost observed valid rate: ${f(r.rate)} Hz; device timestamp rate: ${f(r.deviceRate)} Hz"+
+                    "\nDevice interval mean/max: ${f(r.gapMeanMs)} / ${f(r.gapMaxMs)} ms"+
+                    "\nEstimated mapped-clock callback age mean/max: ${f(r.arrivalAgeMeanMs)} / ${f(r.arrivalAgeMaxMs)} ms"+
+                    "\nNegative estimator ages: ${r.negativeAge}"+
+                    "\nMean raw gyro X/Y/Z: ${r.gyroDegPerSec?.joinToString("/") { f(it) } ?: "unknown"} deg/s"+
+                    "\nMean accel norm: ${f(r.accelerationNorm)} m/s²"+
+                    "\nStationary bias lead only; no calibrated axis, absolute TCP latency, optical drift or motion-to-photon claim."
+            }
+            refreshButtons()
+        }
+        imuFinish=finish
+        try {
+            client.start()
+            handler.postDelayed(finish,5000)
+        } catch(_:Exception) {
+            stopImuMeasurement()
+            status.text="IMU measurement unavailable."
+            refreshButtons()
+        }
+    }
+
     private fun start(action:Action,pauseRecovery:Boolean=false) {
-        if((!resumed && !pauseRecovery) || busy) return
+        if((!resumed && !pauseRecovery) || busy || imuClient!=null) return
         if(pauseRecovery && (action!=Action.UNDO || pending==null || !ownsDisplay)) return
         val saved=pending
         if(saved!=null && action!=Action.KEEP && action!=Action.UNDO) return
