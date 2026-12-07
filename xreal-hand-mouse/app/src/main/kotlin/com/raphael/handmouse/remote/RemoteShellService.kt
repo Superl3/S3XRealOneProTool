@@ -76,6 +76,14 @@ class RemoteShellService : Binder() {
                 data.readStrongBinder()?.let(touch::subscribe)
                 return true
             }
+            RemoteShellProtocol.TRANSACTION_ZONE_AUDIO_PROBE -> {
+                data.enforceInterface(RemoteShellProtocol.DESCRIPTOR)
+                val uids=data.createIntArray() ?: intArrayOf(-1)
+                val report=com.raphael.handmouse.audio.ZoneAudioCapabilityProbe.inspect(uids)
+                reply?.writeNoException()
+                reply?.writeString(report.encode())
+                return true
+            }
             RemoteShellProtocol.TRANSACTION_TOUCH_UNSUBSCRIBE -> {
                 data.enforceInterface(RemoteShellProtocol.DESCRIPTOR)
                 data.readStrongBinder()?.let(touch::unsubscribe)

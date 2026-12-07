@@ -135,6 +135,30 @@ class AuraHardwareActivity:AppCompatActivity() {
         status=TextView(this).apply { setTextIsSelectable(true) }
         body.addView(status)
         body.addView(Button(this).apply {
+            text="앱별 좌우 음향 지원 진단 (읽기 전용)"
+            setOnClickListener {
+                if(busy || pending!=null || !resumed)return@setOnClickListener
+                val token=lifecycleEpoch
+                isEnabled=false
+                status.text="설치된 오디오 서비스 / 현재 재생 플레이어 확인 중"
+                val started=HandMouseAccessibilityService.instance?.inspectZoneAudio { report ->
+                    if(!isDestroyed) {
+                        isEnabled=true
+                        if(resumed && token==lifecycleEpoch) status.text=report?.let {
+                            "오디오 조회: ${it.access}\n활성 플레이어 ${it.active} / UID 확인 ${it.identified} / 제어 객체 확인 ${it.proxies}"+
+                            "\n현재 DeX 앱 UID 일치 ${it.matched}/${it.requested}"+
+                            "\n패닝 메서드 선언: ${it.setterDeclared} / 복원값 getter 선언: ${it.getterDeclared}"+
+                            "\n메서드 존재는 실제 제어 및 정확한 복원 증거가 아닙니다. 앱별 좌우 음향은 아직 비활성입니다. 원본 음향은 변경하지 않았습니다."
+                        } ?: "오디오 진단 불가. Aura / DeX / Shizuku 연결과 권한을 확인하세요. 변경 없음."
+                    }
+                }==true
+                if(!started) {
+                    isEnabled=true
+                    status.text="현재 오디오 진단을 시작할 수 없습니다. 기존 Shizuku 권한과 Aura 연결을 확인하세요."
+                }
+            }
+        })
+        body.addView(Button(this).apply {
             text="OSD에서 차광·크기 상태 확인 후 미확정 기록 지우기"
             setOnClickListener {
                 if(busy || pending!=null || !resumed)return@setOnClickListener

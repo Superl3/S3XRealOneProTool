@@ -281,6 +281,40 @@ class RemoteDexController(
         }
     }
 
+    /** Inspect actual installed audio APIs and visible-task UID matches, without gain writes.
+     * No package list or UID is included in diagnostics. Shared/unknown UIDs are skipped. */
+    internal fun inspectZoneAudio(complete:(com.raphael.handmouse.audio.ZoneAudioProbeReport?)->Unit):Boolean {
+        if(windowOperationInProgress || !anchorMenuAvailable())return false
+        val bridge=shellBridge()
+        if(!bridge.permissionGranted)return false
+        val epoch=windowMutationEpoch
+        val target=tuneTarget() ?: return false
+        var done=false
+        fun finish(report:com.raphael.handmouse.audio.ZoneAudioProbeReport?) {
+            if(done)return
+            done=true;complete(report)
+        }
+        fun live()=!done && !autoDestroyed && bridge.permissionGranted && shell===bridge &&
+            windowMutationEpoch==epoch && tuneTarget()==target && !windowOperationInProgress
+        mainHandler.postDelayed({ finish(null) },12_000L)
+        val accepted=readAnchorSnapshot(interactive=false) { w ->
+            if(w==null || !live() || w.target!=target) {finish(null);return@readAnchorSnapshot}
+            val pm=service.packageManager
+            val packages=w.tasks.map { AnchorAutoPolicy.pkg(it) }.distinct()
+            val uids=if(packages.size>2) intArrayOf() else packages.mapNotNull { pkg ->
+                runCatching {
+                    val uid=pm.getApplicationInfo(pkg,0).uid
+                    uid.takeIf { it>=10000 && pm.getPackagesForUid(it)?.toList()==listOf(pkg) }
+                }.getOrNull()
+            }.distinct().toIntArray()
+            bridge.probeZoneAudio(uids,::live) { code,out ->
+                finish(if(code==0 && live()) com.raphael.handmouse.audio.ZoneAudioProbeReport.decode(out) else null)
+            }
+        }
+        if(!accepted) {done=true;return false}
+        return true
+    }
+
     internal fun detectAuraProfile(complete:(AnchorQuickPolicy.Profile?)->Unit):Boolean {
         val target=tuneTarget() ?: return false
         return readAuraMode(target) { proof -> complete(proof?.let { AnchorQuickPolicy.profile(it.mode) }) }
