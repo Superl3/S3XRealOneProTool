@@ -945,6 +945,15 @@ class RemoteDexController(
     override fun openAnchorPlacement(): Boolean = launchFovSettings(false, false, true)
 
     internal fun anchorMenuAvailable():Boolean = bounds()?.let(::isAuraDex)==true
+    internal fun openAuraHardwareSettings():Boolean {
+        if(!anchorMenuAvailable() || windowOperationInProgress) return false
+        return runCatching {
+            val intent=Intent(service,com.raphael.handmouse.aura.AuraHardwareActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            service.startActivity(intent,ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle())
+            true
+        }.getOrDefault(false)
+    }
 
     private fun launchFovSettings(showHelp: Boolean, showTuning: Boolean, showAnchors: Boolean): Boolean {
         refreshFovContext()

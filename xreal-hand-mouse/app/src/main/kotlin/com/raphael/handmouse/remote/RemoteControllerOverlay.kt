@@ -1763,9 +1763,11 @@ class RemoteControllerOverlay(
 
     private fun zoneButton(): View {
         val arrange: (() -> Boolean)? = if (zoneMode) null else actions::arrangeZoneWindows
+        val direct=!zoneMode && anchorController?.anchorMenuAvailable()==true
         return railButton(R.drawable.ic_remote_zone,
-            context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
-            context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
+            if(direct) anchorText("위치","Place") else context.getString(if(zoneMode) R.string.zone_cancel_short else R.string.zone_button),
+            if(direct) anchorText("창 위치 빠른 메뉴","Window anchor quick menu")
+                else context.getString(if(zoneMode) R.string.zone_cancel_description else R.string.zone_description),
             { if (zoneMode) toggleZonePicker() else if(anchorController?.anchorMenuAvailable()==true)
                 openAnchorMenu(false) else actions.openAnchorPlacement() }, hold = arrange).apply {
             if(zoneMode) background=rounded(Color.rgb(47,95,137),12f)
@@ -1987,6 +1989,7 @@ class RemoteControllerOverlay(
         add(buttonRow(
             settingsLink(R.string.remote_action_zones) { actions.openFovZoneSettings() },
             settingsLink(R.string.remote_action_display_settings) { actions.openFovZoneSettings(showTuning = true) },
+            settingsLink(R.string.aura_direct_hardware_quick) { anchorController?.openAuraHardwareSettings() },
         ) to rowDp)
         val touchpad = speedButton(SpeedControl.TOUCHPAD, prefs.pointerSpeed)
         val airMouse = speedButton(SpeedControl.AIR_MOUSE, prefs.airSensitivity)

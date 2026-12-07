@@ -17,7 +17,8 @@ internal object AuraDiagnostics {
     fun hardware(c:Context,action:String,generation:Long,requested:AuraDisplayPolicy.Mode?,
                  actual:AuraDisplayPolicy.Mode?,outcome:Outcome) {
         // Allowlisted operation names only; no serial, raw reply, app identity or user-entered text.
-        if(action !in setOf("READ","FLAT","WIDE","SBS","ANCHOR_ON","ANCHOR_OFF","KEEP","UNDO")) return
+        if(action !in setOf("READ","FLAT","WIDE","SBS","ANCHOR_ON","ANCHOR_OFF","KEEP","UNDO",
+                "READ_OPTICS","FILM_CLEARER","FILM_DARKER","SCREEN_SMALLER","SCREEN_LARGER","RECENTER")) return
         append(c,"HARDWARE action=$action generation=$generation requested=${requested ?: "NONE"} actual=${actual ?: "UNKNOWN"} outcome=$outcome")
     }
     @Synchronized private fun append(c:Context,event:String) {

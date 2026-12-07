@@ -57,7 +57,10 @@ class AuraHardwareActivity:AppCompatActivity() {
     private data class Result(val message:String,val pending:Pending?=null)
     private enum class Action(val mode:Mode?=null,val anchor:Boolean?=null) {
         READ, FLAT(Mode.FLAT), WIDE(Mode.ULTRAWIDE), SBS(Mode.SBS),
-        ANCHOR_ON(anchor=true), ANCHOR_OFF(anchor=false), KEEP, UNDO
+        ANCHOR_ON(anchor=true), ANCHOR_OFF(anchor=false), KEEP, UNDO,
+        READ_OPTICS, FILM_CLEARER, FILM_DARKER, SCREEN_SMALLER, SCREEN_LARGER, RECENTER;
+        val optical get()=this in setOf(READ_OPTICS,FILM_CLEARER,FILM_DARKER,SCREEN_SMALLER,SCREEN_LARGER,RECENTER)
+        val reading get()=this==READ || this==READ_OPTICS
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,7 +104,14 @@ class AuraHardwareActivity:AppCompatActivity() {
             })
             visibility=android.view.View.GONE
         }
-        label("지원 미검증: 밝기, 전자 차광, Sideview, 화면 크기, 재중심화. 물리 OSD를 사용하세요. 소프트웨어 FX와 독립입니다.")
+        label("Aura 실제 차광 및 광학 화면 크기 (실험 · 소프트웨어 FX와 독립)")
+        button("차광 / 화면 크기 상태 읽기",Action.READ_OPTICS)
+        button("차광 밝게 −",Action.FILM_CLEARER)
+        button("차광 어둡게 +",Action.FILM_DARKER)
+        button("안경 화면 크기 −",Action.SCREEN_SMALLER)
+        button("안경 화면 크기 +",Action.SCREEN_LARGER)
+        button("Ultrawide 재중심화 (눈으로 확인)",Action.RECENTER)
+        label("패널 밝기 및 Sideview: 지원 명령 미확인. 물리 OSD를 사용하세요. 차광은 패널 밝기와 다릅니다.")
         label("OSD Other에서 읽은 전체 펌웨어 버전 (TCP SW 버전과 별도)")
         val firmware=EditText(this).apply {
             hint="16.1.04"; setSingleLine(true)
@@ -158,6 +168,8 @@ class AuraHardwareActivity:AppCompatActivity() {
             add("이전 제어의 복구 여부 미확인: 안경 OSD에서 2D / Ultrawide 끄기, 필요하면 케이블 재연결. 이전 ID로 자동 복구하지 않습니다.")
         if(prefs.getBoolean("manualAnchor",false))
             add("Spatial Anchor 변경 여부 미확인: 안경 OSD에서 상태를 확인하세요.")
+        prefs.getString("manualFilm",null)?.let { add("전자 차광 변경 여부 미확인. OSD에서 상태를 확인하세요. "+it) }
+        prefs.getString("manualScreen",null)?.let { add("화면 크기 변경 여부 미확인. OSD에서 상태를 확인하세요. "+it) }
         if(isEmpty()) add("읽기 전용으로 시작합니다. 실제 기기 검증 전 기능은 실험용입니다.")
     }.joinToString("\n")
     private fun releaseDisplay() {
@@ -166,7 +178,7 @@ class AuraHardwareActivity:AppCompatActivity() {
     private fun refreshButtons() {
         if(!::keep.isInitialized) return
         buttons.forEach { b -> b.isEnabled=resumed && !busy && pending==null &&
-            (b.tag==Action.READ || experimental.isChecked) }
+            ((b.tag as? Action)?.reading==true || experimental.isChecked) }
         route.isEnabled=!busy && pending==null
         experimental.isEnabled=!busy && pending==null
         val trial=pending
@@ -215,7 +227,8 @@ class AuraHardwareActivity:AppCompatActivity() {
         if(action==Action.KEEP && saved!=null && !AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),saved.deadline)) {
             start(Action.UNDO); return
         }
-        val writing=action.mode!=null || action.anchor!=null || action==Action.UNDO
+        val writing=action.mode!=null || action.anchor!=null || action==Action.UNDO ||
+            (action.optical && !action.reading)
         val kind=if(route.selectedItemPosition==0) AuraLinkPolicy.Kind.NCM else AuraLinkPolicy.Kind.ECM
         if(writing && (kind!=AuraLinkPolicy.Kind.NCM || !experimental.isChecked)) {
             status.text="NCM and explicit experimental permission required."; return
@@ -274,6 +287,7 @@ class AuraHardwareActivity:AppCompatActivity() {
         val baseline=output()
         val summary=report(before,sw,session.generation)
         if(action==Action.READ) return Result(summary+"\n"+manualNote())
+        if(action.optical) return executeOptical(action,session,before,baseline,summary)
         if(action==Action.KEEP) {
             check(saved!=null && saved.generation==session.generation && before.mode==saved.mode &&
                 matches(saved.mode,baseline) && baseline?.timing==saved.timing)
@@ -346,6 +360,69 @@ class AuraHardwareActivity:AppCompatActivity() {
         AuraDiagnostics.hardware(this,action.name,session.generation,requested,finalState.mode,AuraDiagnostics.Outcome.UNVERIFIED)
         return Result("Mode/timing unverified. "+manualNote())
     }
+    private fun executeOptical(action:Action,session:AuraHardwareSession,before:AuraDisplayPolicy.State,
+                               baseline:Output?,summary:String):Result {
+        if(action==Action.READ_OPTICS) {
+            val film=runCatching { session.readFilm() }.getOrNull()
+            val size=runCatching { session.readSize() }.getOrNull()
+            check(session.current())
+            return Result(summary+"\nFilm: "+(film?.let { "${it.current} / ${it.count-1}" } ?: "unknown")+
+                "\nOptical size: "+(size?.let { "${it.current} [${it.min} – ${it.max}]" } ?: "unknown")+
+                "\n"+manualNote())
+        }
+        if(before.mode==Mode.UNKNOWN || !matches(before.mode,baseline))
+            return Result("Verified current hardware mode/timing required. No write.\n"+summary)
+        fun stillSameMode():Boolean {
+            val now=session.state()
+            return session.current() && now.mode==before.mode && matches(before.mode,output()) &&
+                output()?.timing==baseline?.timing
+        }
+        fun outcome(ok:Boolean) {
+            AuraDiagnostics.hardware(this,action.name,session.generation,before.mode,before.mode,
+                if(ok) AuraDiagnostics.Outcome.VERIFIED else AuraDiagnostics.Outcome.UNVERIFIED)
+        }
+        return when(action) {
+            Action.FILM_CLEARER,Action.FILM_DARKER -> {
+                val old=session.readFilm() ?: return Result("Film count/level unknown. No write.\n"+summary)
+                val next=AuraOpticalPolicy.next(old,if(action==Action.FILM_CLEARER) -1 else 1)
+                    ?: return Result("Film already at reported limit: ${old.current}")
+                check(stillSameMode())
+                check(prefs.edit().putString("manualFilm","Previous level ${old.current} of ${old.count}").commit())
+                session.setFilm(next)
+                val after=session.readFilm()
+                val ok=after?.count==old.count && after.current==next && stillSameMode()
+                if(ok) prefs.edit().remove("manualFilm").apply()
+                outcome(ok)
+                Result(if(ok) "Film readback: $next / ${old.count-1}. Check actual transmittance."
+                    else "Film readback unverified. No retry. "+manualNote())
+            }
+            Action.SCREEN_SMALLER,Action.SCREEN_LARGER -> {
+                val old=session.readSize() ?: return Result("Screen size/range unknown. No write.\n"+summary)
+                val next=AuraOpticalPolicy.next(old,if(action==Action.SCREEN_SMALLER) -1 else 1)
+                    ?: return Result("Screen already at reported limit: ${old.current}")
+                check(stillSameMode())
+                check(prefs.edit().putString("manualScreen","Previous size ${old.current} in ${before.mode}").commit())
+                AuraHardwareGate.modeEpoch.incrementAndGet()
+                session.setSize(next)
+                val after=session.readSize()
+                val ok=after!=null && AuraOpticalPolicy.matches(old,after,next) && stillSameMode()
+                if(ok) prefs.edit().remove("manualScreen").apply()
+                outcome(ok)
+                Result(if(ok) "Optical size readback: ${after?.current}. Check visible size."
+                    else "Screen size readback unverified. No retry. "+manualNote())
+            }
+            Action.RECENTER -> {
+                if(before.mode!=Mode.ULTRAWIDE) return Result("Native recenter is limited to verified Ultrawide.")
+                check(stillSameMode())
+                session.recenter()
+                check(stillSameMode())
+                // Acknowledgement is not a measured pose or optical recenter result.
+                Result("Recenter acknowledged; actual optical position is not measured. Confirm in the glasses.")
+            }
+            else -> error("Not an optical action")
+        }
+    }
+
     private fun waitForMode(session:AuraHardwareSession,mode:Mode):Pair<AuraDisplayPolicy.State,Output>? {
         val end=SystemClock.elapsedRealtime()+8_000
         while(session.current() && AuraDisplayPolicy.beforeDeadline(SystemClock.elapsedRealtime(),end)) {

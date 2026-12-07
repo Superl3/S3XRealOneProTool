@@ -16,9 +16,16 @@ internal object AuraDisplayPolicy {
     }
     data class Change(val command:AuraControlWire.Command,val enabled:Boolean)
     fun bool(reply:AuraControlWire.Reply):Boolean? =
-        if ((reply.status==null || reply.status==0) && reply.text==null) when(reply.number) {
+        if (reply.success && reply.text==null && reply.valueFloat==null && reply.rangeMax==null) when(reply.number) {
             0 -> false; 1 -> true; else -> null
         } else null
+    /** Matched documented hardware getters encode false as an omitted proto3 scalar.
+     * Keep the legacy generic/observation decoder conservative; this applies only to these IDs. */
+    fun settingBool(command:AuraControlWire.Command,reply:AuraControlWire.Reply):Boolean? {
+        if(command !in setOf(AuraControlWire.Command.STEREO_STATE,AuraControlWire.Command.ULTRAWIDE_STATE,
+                AuraControlWire.Command.ANCHOR_GET)) return null
+        return if(reply.accepted) false else bool(reply)
+    }
     fun change(before:Mode, after:Mode):Change? {
         if(before==Mode.UNKNOWN || after==Mode.UNKNOWN || before==after) return null
         return when {

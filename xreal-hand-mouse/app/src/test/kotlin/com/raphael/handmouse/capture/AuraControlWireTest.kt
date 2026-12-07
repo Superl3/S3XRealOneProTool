@@ -22,6 +22,24 @@ class AuraControlWireTest {
         assertArrayEquals(hex("27 82 00 00 00 06 80 00 00 03 1a 00"),
             w.request(AuraControlWire.Command.RGB_STOP, 3))
     }
+    @Test fun typedOpticalPacketsAndStrictFloatReplies() {
+        assertArrayEquals(hex("27 27 00 00 00 08 80 00 00 01 1a 02 08 04"),
+            w.request(AuraControlWire.Command.FILM_SET,1,level=4))
+        assertArrayEquals(hex("27 27 00 00 00 06 80 00 00 01 1a 00"),
+            w.request(AuraControlWire.Command.FILM_SET,1,level=0))
+        assertArrayEquals(hex("28 9e 00 00 00 0b 80 00 00 01 1a 05 0d 00 00 80 3f"),
+            w.request(AuraControlWire.Command.SCREEN_SET,1,size=1f))
+        val body=hex("22 0a 15 00 00 00 3f 1d 00 00 c0 3f")
+        assertThrows(IllegalArgumentException::class.java) { w.parse(body) }
+        val r=w.parse(body,allowFloat=true)
+        assertEquals(.5f,r.valueFloat!!,0f)
+        assertEquals(1.5f,r.rangeMax!!,0f)
+        assertFalse(r.accepted)
+        assertThrows(IllegalArgumentException::class.java) { w.request(AuraControlWire.Command.FILM_SET,1,level=16) }
+        assertThrows(IllegalArgumentException::class.java) { w.request(AuraControlWire.Command.SCREEN_SET,1,size=Float.NaN) }
+        assertThrows(IllegalArgumentException::class.java) { w.request(AuraControlWire.Command.RGB_START,1,level=1) }
+        assertThrows(IllegalArgumentException::class.java) { w.parse(hex("22 05 15 00 00 c0 7f"),allowFloat=true) }
+    }
     @Test fun replyStatusIsNotAFrame() {
         assertTrue(w.parse(hex("22 00")).accepted)
         assertTrue(w.parse(hex("22 02 08 00")).accepted)
